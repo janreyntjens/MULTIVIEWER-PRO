@@ -1,0 +1,234 @@
+{
+  "layout": 3,
+  "layout_rows": 3,
+  "layout_cols": 3,
+  "tiles": [
+    {
+      "label": "New Browser",
+      "url": "google.be",
+      "native_process": "",
+      "zoom": 1.0,
+      "collapsed": false,
+      "slot": 0,
+      "span": 1
+    },
+    {
+      "label": "New Browser 2",
+      "url": "google.be",
+      "native_process": "",
+      "zoom": 1.0,
+      "collapsed": false,
+      "slot": 3,
+      "span": 1,
+      "span_rows": 1,
+      "span_cols": 1
+    },
+    {
+      "label": "New Browser 3",
+      "url": "google.be",
+      "native_process": "",
+      "zoom": 1.0,
+      "collapsed": false,
+      "slot": 6,
+      "span": 1,
+      "span_rows": 1,
+      "span_cols": 1
+    }
+  ],
+  "presets": {
+    "1": {
+      "name": "Preset 1",
+      "layout": 3,
+      "layout_rows": 3,
+      "layout_cols": 3,
+      "tiles": [
+        {
+          "label": "New Browser",
+          "url": "google.be",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 0,
+          "span": 1,
+          "live_url": "https://www.google.com/"
+        },
+        {
+          "label": "New Browser 2",
+          "url": "google.be",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 3,
+          "span": 1,
+          "span_rows": 1,
+          "span_cols": 1,
+          "live_url": "https://www.google.com/"
+        },
+        {
+          "label": "New Browser 3",
+          "url": "google.be",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 6,
+          "span": 1,
+          "span_rows": 1,
+          "span_cols": 1,
+          "live_url": "https://www.google.com/"
+        }
+      ],
+      "grid_layout": [
+        {
+          "tile_index": 0,
+          "slot": 0,
+          "row_offset": 0,
+          "col_offset": 0
+        },
+        {
+          "tile_index": 1,
+          "slot": 3,
+          "row_offset": 0,
+          "col_offset": 0
+        },
+        {
+          "tile_index": 2,
+          "slot": 6,
+          "row_offset": 0,
+          "col_offset": 0
+        }
+      ],
+      "web_visible": true,
+      "web_interactive": true
+    },
+    "2": {
+      "name": "Preset 2",
+      "layout": 3,
+      "layout_rows": 3,
+      "layout_cols": 3,
+      "tiles": [
+        {
+          "label": "New Browser",
+          "url": "google.be",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 0,
+          "span": 1,
+          "live_url": "https://www.google.com/"
+        },
+        {
+          "label": "New Browser 2",
+          "url": "google.be",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 3,
+          "span": 1,
+          "span_rows": 1,
+          "span_cols": 1,
+          "live_url": "https://www.google.com/"
+        },
+        {
+          "label": "New Browser 3",
+          "url": "google.be",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 6,
+          "span": 1,
+          "span_rows": 1,
+          "span_cols": 1,
+          "live_url": "https://www.google.com/"
+        }
+      ],
+      "grid_layout": [
+        {
+          "tile_index": 0,
+          "slot": 0,
+          "row_offset": 0,
+          "col_offset": 0
+        },
+        {
+          "tile_index": 1,
+          "slot": 3,
+          "row_offset": 0,
+          "col_offset": 0
+        },
+        {
+          "tile_index": 2,
+          "slot": 6,
+          "row_offset": 0,
+          "col_offset": 0
+        }
+      ],
+      "web_visible": true,
+      "web_interactive": false
+    },
+    "3": {
+      "name": "Preset 3",
+      "layout": 3,
+      "layout_rows": 3,
+      "layout_cols": 3,
+      "tiles": [
+        {
+          "label": "New Browser",
+          "url": "google.be",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 0,
+          "span": 1,
+          "live_url": "https://www.google.com/"
+        },
+        {
+          "label": "New Browser 2",
+          "url": "google.be",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 3,
+          "span": 1,
+          "span_rows": 1,
+          "span_cols": 1,
+          "live_url": "https://www.google.com/"
+        },
+        {
+          "label": "New Browser 3",
+          "url": "google.be",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 6,
+          "span": 1,
+          "span_rows": 1,
+          "span_cols": 1,
+          "live_url": "https://www.google.com/search?q=tester&sca_esv=ad175a4a610f2e0b&source=hp&ei=HZmoaY31OZvU7M8PhM6CuAI&iflsig=AFdpzrgAAAAAaainLYENZzeTPdrw1Dcb3QH2CPq4zjG7&ved=0ahUKEwjN94TTjYeTAxUbKvsDHQSnACcQ4dUDCBY&uact=5&oq=tester&gs_lp=Egdnd3Mtd2l6IgZ0ZXN0ZXIyBRAuGIAEMgUQABiABDIFEAAYgAQyBRAAGIAEMgUQABiABDIHEAAYgAQYCjIFEAAYgAQyBRAAGIAEMgUQABiABDIFEAAYgARIhw1Q5ARYwwlwAXgAkAEAmAFCoAHEAqoBATa4AQPIAQD4AQGYAgegAoQDqAIKwgIKEAAYAxjqAhiPAcICChAuGAMY6gIYjwHCAgsQABiABBixAxiDAcICDhAAGIAEGLEDGIMBGIoFwgIOEC4YgAQYsQMY0QMYxwHCAggQABiABBixA8ICCBAuGIAEGLEDwgILEC4YgAQYsQMYgwHCAg0QABiABBixAxiKBRgKwgIREC4YgAQYsQMYgwEYxwEYrwGYAxPxBQFxftogmRTokgcBN6AH3ziyBwE2uAfwAsIHBTItNi4xyAc0gAgA&sclient=gws-wiz&sei=tpmoabTBHJOokdUPpqWMgAY"
+        }
+      ],
+      "grid_layout": [
+        {
+          "tile_index": 0,
+          "slot": 0,
+          "row_offset": 0,
+          "col_offset": 0
+        },
+        {
+          "tile_index": 1,
+          "slot": 3,
+          "row_offset": 0,
+          "col_offset": 0
+        },
+        {
+          "tile_index": 2,
+          "slot": 6,
+          "row_offset": 0,
+          "col_offset": 0
+        }
+      ],
+      "web_visible": false,
+      "web_interactive": false
+    }
+  },
+  "web_auth_user": "admin",
+  "web_auth_pass": "1234"
+}

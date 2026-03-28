@@ -1,0 +1,24 @@
+# Multiviewer Pro - Python Dependencies
+# Install with: pip install -r requirements.txt
+
+# Core GUI Framework
+PySide6==6.10.2
+
+# Windows Integration
+pywin32==311; platform_system == "Windows"
+comtypes==1.4.15; platform_system == "Windows"
+
+# Web Server
+Flask==3.1.2
+
+# Screen Capture & Recording
+dxcam==0.0.5; platform_system == "Windows"
+opencv-python==4.13.0.92
+ImageIO==2.37.2
+imageio-ffmpeg==0.6.0
+pillow==12.1.0
+numpy==2.4.2
+
+# Build Tools (optional, only needed for building .exe)
+pyinstaller==6.18.0
+pyinstaller-hooks-contrib==2026.0

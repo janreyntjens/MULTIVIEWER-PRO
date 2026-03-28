@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multiviewer Pro - User Guide v1.0.4</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            line-height: 1.6;
+            color: #e0e0e0;
+            background: #0d0d0d;
+            padding: 20px;
+            min-height: 100vh;
+        }
+        
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            background: #1a1a1a;
+            padding: 40px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+            border: 1px solid #2a2a2a;
+        }
+        
+        h1 {
+            color: #4fb3d9;
+            font-size: 2em;
+            margin-bottom: 5px;
+            font-weight: 600;
+        }
+        
+        .subtitle {
+            color: #888;
+            font-size: 0.95em;
+            margin-bottom: 30px;
+            border-bottom: 1px solid #2a2a2a;
+            padding-bottom: 20px;
+        }
+        
+        h2 {
+            color: #4fb3d9;
+            font-size: 1.5em;
+            margin-top: 35px;
+            margin-bottom: 15px;
+            font-weight: 600;
+            border-left: 4px solid #4fb3d9;
+            padding-left: 12px;
+        }
+        
+        h3 {
+            color: #66bb6a;
+            font-size: 1.15em;
+            margin-top: 25px;
+            margin-bottom: 12px;
+            font-weight: 600;
+        }
+        
+        p {
+            margin-bottom: 12px;
+            color: #d0d0d0;
+        }
+        
+        ul, ol {
+            margin-left: 20px;
+            margin-bottom: 15px;
+        }
+        
+        li {
+            margin-bottom: 6px;
+            color: #d0d0d0;
+        }
+        
+        code {
+            background: #2a2a2a;
+            padding: 2px 5px;
+            border-radius: 3px;
+            color: #66bb6a;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9em;
+        }
+        
+        pre {
+            background: #1f1f1f;
+            padding: 12px;
+            border-radius: 4px;
+            overflow-x: auto;
+            margin-bottom: 15px;
+            border-left: 3px solid #4fb3d9;
+            font-family: 'Courier New', monospace;
+            font-size: 0.85em;
+        }
+        
+        pre code {
+            background: none;
+            padding: 0;
+            color: #66bb6a;
+        }
+        
+        .info-box {
+            background: #1a2a3a;
+            border-left: 4px solid #4fb3d9;
+            padding: 12px 15px;
+            margin: 15px 0;
+            border-radius: 3px;
+            font-size: 0.95em;
+            color: #d0d0d0;
+        }
+        
+        .warning-box {
+            background: #3a2a1a;
+            border-left: 4px solid #ffb74d;
+            padding: 12px 15px;
+            margin: 15px 0;
+            border-radius: 3px;
+            font-size: 0.95em;
+            color: #d0d0d0;
+        }
+        
+        a {
+            color: #4fb3d9;
+            text-decoration: none;
+        }
+        
+        a:hover {
+            text-decoration: underline;
+            color: #66bb6a;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 15px 0;
+            font-size: 0.9em;
+        }
+        
+        th, td {
+            padding: 10px;
+            text-align: left;
+            border-bottom: 1px solid #2a2a2a;
+        }
+        
+        th {
+            background: #252525;
+            font-weight: 600;
+            color: #4fb3d9;
+        }
+        
+        tr:hover {
+            background: #1f1f1f;
+        }
+        
+        .toc {
+            background: #1f1f1f;
+            padding: 15px;
+            border-radius: 4px;
+            margin: 20px 0;
+            border: 1px solid #2a2a2a;
+        }
+        
+        .toc ul {
+            list-style: none;
+            margin-left: 0;
+        }
+        
+        .toc li {
+            margin-bottom: 5px;
+        }
+        
+        .toc a {
+            font-size: 0.95em;
+        }
+        
+        hr {
+            border: none;
+            border-top: 1px solid #2a2a2a;
+            margin: 30px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Multiviewer Pro</h1>
+        <p class="subtitle">Multi-Window Display Application v1.0.4</p>
+        
+        <p>Application for managing multiple web pages and Windows applications in a customizable grid layout.</p>
+        
+        <div class="toc">
+            <h3>Contents</h3>
+            <ul>
+                <li><a href="#features">Features</a></li>
+                <li><a href="#quickstart">Quick Start</a></li>
+                <li><a href="#tiles">Managing Tiles</a></li>
+                <li><a href="#grid">Grid Layout</a></li>
+                <li><a href="#presets">Presets</a></li>
+                <li><a href="#web">Web Interface</a></li>
+                <li><a href="#shortcuts">Keyboard Shortcuts</a></li>
+                <li><a href="#troubleshoot">Troubleshooting</a></li>
+                <li><a href="#system">System Requirements</a></li>
+                <li><a href="#support">Support This Project</a></li>
+            </ul>
+        </div>
+        
+        <hr>
+        
+        <h2 id="features">Features</h2>
+        <ul>
+            <li>Multi-window display in customizable grid layout</li>
+            <li>Embed web pages with full interactivity</li>
+            <li>Embed Windows applications directly in tiles</li>
+            <li>Flexible grid sizing (1x1 to 9x9)</li>
+            <li>Tile spanning for larger content</li>
+            <li>Save and load layout presets</li>
+            <li>Remote control presets via API (port 8080)</li>
+            <li>Individual and global zoom controls</li>
+            <li>Drag and drop tile management</li>
+            <li>Network scanner for device discovery</li>
+            <li>Web interface to remotely view preassigned presets</li>
+        </ul>
+        
+        <hr>
+        
+        <h2 id="quickstart">Quick Start</h2>
+        
+        <h3>Installation</h3>
+        <p>Double-click <code>Multiviewer.exe</code> to start the application. No installation required.</p>
+        
+        <h3>First Use</h3>
+        <ol>
+            <li>Launch the application - the main window opens with a 3x3 grid</li>
+            <li>Click "Add Browser" in the left sidebar</li>
+            <li>Enter a label (e.g., "Google") and URL (e.g., https://www.google.com)</li>
+            <li>Drag the source from the sidebar to an empty slot in the grid</li>
+            <li>The web page is now displayed in the grid</li>
+        </ol>
+        
+        <hr>
+        
+        <h2 id="tiles">Managing Tiles</h2>
+        
+        <h3>Add a Tile</h3>
+        <ol>
+            <li>Click "Add Browser" in the Tiles tab</li>
+            <li>Enter a label and URL</li>
+            <li>Drag the tile to an empty grid position</li>
+        </ol>
+        
+        <p><strong>Quick Add from Scanner or Windows Apps:</strong></p>
+        <ul>
+            <li>Go to the <strong>SCAN</strong> tab to discover network devices</li>
+            <li>Or browse Windows applications</li>
+            <li>Drag items directly from scan results to:
+                <ul>
+                    <li><strong>Sources:</strong> Adds to your tile collection in the sidebar</li>
+                    <li><strong>Grid:</strong> Immediately places the tile in the grid</li>
+                </ul>
+            </li>
+        </ul>
+        
+        <h3>Edit a Tile</h3>
+        <ul>
+            <li><strong>In sidebar:</strong> Modify the label/URL fields and click "Reload"</li>
+        </ul>
+        
+        <h3>Move a Tile</h3>
+        <ul>
+            <li>Drag from sidebar to grid</li>
+            <li>Drag within grid to change position</li>
+            <li>Drag over an occupied tile to swap</li>
+        </ul>
+        
+        <h3>Delete a Tile</h3>
+        <ul>
+            <li>Click the delete button (X icon) on the tile</li>
+            <li>Or click "Delete" in the sidebar</li>
+        </ul>
+        
+        <h3>Detach a Tile</h3>
+        <p>Click the detach button (arrow icon) in the tile header to open it in a separate window. With a native app - Click again to re-embed.</p>
+        
+        <h3>Fullscreen Mode</h3>
+        
+        <p><strong>Fullscreen a Tile from Grid:</strong></p>
+        <ul>
+            <li>Double-click on the tile's header bar to view it fullscreen</li>
+            <li>Press <strong>Escape</strong> or double-click again to return to grid mode</li>
+        </ul>
+        
+        <p><strong>Fullscreen from Sources:</strong></p>
+        <ul>
+            <li>Click the bullseye icon next to any source in the sidebar</li>
+            <li>This displays the source fullscreen, even if it's not currently on the grid</li>
+            <li>Press <strong>Escape</strong> to exit fullscreen</li>
+        </ul>
+        
+        <h3>Embedded Windows Applications</h3>
+        
+        <p><strong>Temporarily Return to Windows:</strong></p>
+        <ul>
+            <li>Click the arrow icon in the source sidebar or on the tile header</li>
+            <li>The application returns to Windows temporarily</li>
+            <li>Click the arrow again to re-embed the application</li>
+        </ul>
+        
+        <p><strong>Permanently Return to Windows:</strong></p>
+        <ul>
+            <li>Remove the application from the sources in the sidebar</li>
+            <li>The application will permanently remain in Windows</li>
+        </ul>
+        
+        <p><strong>On Application Exit:</strong></p>
+        <ul>
+            <li>When Multiviewer closes, all embedded applications are automatically returned to Windows</li>
+        </ul>
+        
+        <p><strong>Watchdog Feature:</strong></p>
+        <ul>
+            <li>If a preset contains an application that is not currently visible in Windows, a watchdog waits for that program</li>
+            <li>When the application opens in Windows, it is automatically recognized and re-embedded into Multiviewer</li>
+        </ul>
+        
+        <h3>Tile Spanning</h3>
+        <p>Tiles can occupy multiple grid positions. When dragging a tile, valid positions are highlighted.</p>
+        
+        <p><strong>Scaling Tiles:</strong></p>
+        <ul>
+            <li>Tiles can be scaled horizontally or vertically to span multiple grid positions</li>
+            <li>This allows for larger content display within the grid layout</li>
+        </ul>
+        
+        <h3>Recording and Snapshots</h3>
+        <p>Capture screenshots or record video of your display:</p>
+        <ul>
+            <li><strong>Per Tile:</strong> Use icons on any tile to take a snapshot or start/stop recording for that specific tile</li>
+            <li><strong>Full Grid:</strong> Use the toolbar buttons to capture the entire grid layout</li>
+        </ul>
+        
+        <hr>
+        
+        <h2 id="grid">Grid Layout</h2>
+        
+        <h3>Choose Layout</h3>
+        <p>Go to the <strong>GRID</strong> tab and choose your desired layout:</p>
+        <ul>
+            <li>2×2 = 4 positions</li>
+            <li>3×3 = 9 positions (default)</li>
+            <li>4×6 = 24 positions</li>
+            <li>Custom = Enter rows and columns (3×4 - 9×3)</li>
+        </ul>
+        
+        <hr>
+        
+        <h2 id="presets">Presets</h2>
+        
+        <h3>Save a Preset</h3>
+        <ol>
+            <li>Go to <strong>Presets</strong> tab</li>
+            <li>Click <strong>"Save"</strong></li>
+            <li>Click the preset position</li>
+        </ol>
+        
+        <h3>Rename a Preset</h3>
+        <ol>
+            <li>Go to <strong>Presets</strong> tab</li>
+            <li>Click <strong>"Rename"</strong></li>
+            <li>Click the preset you want to rename</li>
+            <li>Enter the new name</li>
+        </ol>
+        
+        <h3>Load a Preset</h3>
+        <ol>
+            <li>Go to <strong>Presets</strong> tab</li>
+            <li>Click a preset in the list</li>
+        </ol>
+        
+        <h3>Delete a Preset</h3>
+        <ol>
+            <li>Go to <strong>Presets</strong> tab</li>
+            <li>Click <strong>"Clear"</strong></li>
+            <li>Click the preset to delete</li>
+        </ol>
+        
+        <h3>Trigger Presets via API</h3>
+        <p>Presets can be triggered remotely via the API using devices like Stream Deck or custom automation tools:</p>
+        
+        <p><strong>API Endpoint:</strong></p>
+        <pre><code>POST http://username:password@[YOUR_PC_IP]:8080/api/load_preset/1</code></pre>
+        
+        <p><strong>Usage:</strong></p>
+        <ul>
+            <li>Configure Stream Deck buttons to send HTTP POST requests to the API</li>
+            <li>Load specific presets instantly with a button press</li>
+            <li>Perfect for production workflows or quick layout switching</li>
+        </ul>
+        
+        <hr>
+        
+        <h2 id="web">Web Interface</h2>
+        
+        <h3>Web Server Setup</h3>
+        <p>In the Settings tab:</p>
+        <ol>
+            <li>Configure <strong>Port</strong> (default: 8080)</li>
+            <li>Optionally enable <strong>Authentication</strong></li>
+            <li>Enter username and password if needed</li>
+        </ol>
+        
+        <h3>Access the Web Interface</h3>
+        <p>Open a browser and navigate to:</p>
+        <pre><code>http://localhost:8080</code></pre>
+        
+        <p>From another computer on the network:</p>
+        <pre><code>http://[YOUR_PC_IP]:8080</code></pre>
+        
+        <h3>Web Interface Presets</h3>
+        <ul>
+            <li><strong>Visible:</strong> Shows preset in the web interface</li>
+            <li><strong>Interactive:</strong> Makes browsers clickable and interactive in this preset</li>
+            <li><strong>Standalone:</strong> Web presets work independently from the main program</li>
+            <li><strong>Sync:</strong> The main program can modify web presets</li>
+        </ul>
+        
+        <hr>
+        
+        <h2 id="shortcuts">Keyboard Shortcuts</h2>
+        <ul>
+            <li><strong>F11</strong> - Fullscreen</li>
+            <li><strong>Esc</strong> - Exit Fullscreen/Grid</li>
+            <li><strong>Ctrl+S</strong> - Save Config</li>
+            <li><strong>Ctrl+B</strong> - Add Browser</li>
+            <li><strong>Ctrl+D</strong> - Duplicate Source</li>
+            <li><strong>Ctrl+K</strong> - Toggle Dock Mode</li>
+            <li><strong>Ctrl+0-9</strong> - Load Preset (Buffer enabled)</li>
+        </ul>
+        
+        <hr>
+        
+        <h2 id="troubleshoot">Troubleshooting</h2>
+        
+        <h3>Tile Won't Load</h3>
+        <ul>
+            <li>Verify the URL is correct</li>
+            <li>Test the URL in a regular browser first</li>
+            <li>Some websites block embedding in iframes for security</li>
+            <li>Click Reload button</li>
+        </ul>
+        
+        <h3>Windows App Won't Embed</h3>
+        <ul>
+            <li>Not all Windows applications support embedding</li>
+            <li>Try running the application as Administrator</li>
+            <li>Some applications require special permissions</li>
+        </ul>
+        
+        <h3>Web Server Unreachable</h3>
+        <ul>
+            <li>Check firewall settings</li>
+            <li>Verify port 8080 is not in use by another application</li>
+        </ul>
+        
+        <h3>Performance Issues</h3>
+        <ul>
+            <li>Reduce the number of active tiles</li>
+            <li>Web content uses fewer resources than embedded Windows apps</li>
+            <li>Detach heavy applications if not needed temporarily</li>
+        </ul>
+        
+        <hr>
+        
+        <hr>
+        
+        <h2 id="system">System Requirements</h2>
+        <ul>
+            <li><strong>OS:</strong> Windows 10/11 (64-bit)</li>
+            <li><strong>RAM:</strong> 4GB minimum (8GB recommended)</li>
+            <li><strong>Screen:</strong> 1280x720 minimum (1920x1080 recommended)</li>
+        </ul>
+        
+        <hr>
+        
+        <h2 id="support">Support This Project</h2>
+        <p>If this tool saved your job from chaos, you can support the project with a coffee ☕</p>
+        <p style="margin: 15px 0;"><strong>PayPal:</strong> <a href="https://paypal.me/janreyntjens" style="color: #4fb3d9;">paypal.me/janreyntjens</a></p>
+        <p style="margin: 15px 0;"><strong>Buy Me a Coffee:</strong> <a href="https://buymeacoffee.com/janreyntjet" style="color: #4fb3d9;">buymeacoffee.com/janreyntjet</a></p>
+        <p style="margin: 15px 0; text-align: center;"><img src="qr-code.png" alt="Support QR Code" style="width: 120px; height: 120px; border-radius: 4px;"></p>
+        
+        <hr>
+        
+        <p style="color: #666; font-size: 0.9em; margin-top: 40px;">
+            Copyright &copy; 2026. All rights reserved.
+        </p>
+        
+    </div>
+</body>
+</html>

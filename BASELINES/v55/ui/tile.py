@@ -1,0 +1,1995 @@
+from PySide6.QtWidgets import (
+    QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
+    QStackedWidget, QApplication, QScrollArea
+)
+from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QMimeData, QUrl, QSize
+from PySide6.QtGui import QPainter, QColor, QPen, QPixmap, QDrag, QIcon
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWebEngineCore import QWebEnginePage
+
+import os
+import ctypes
+from ctypes import windll, byref, c_int, wintypes
+from utils.helpers import resource_path, embed_external_window, release_external_window
+from ui.widgets import ElidedLabel
+
+# Windows API Constants
+GWL_STYLE = -16
+WS_CAPTION = 0x00C00000
+WS_THICKFRAME = 0x00040000
+WS_POPUP = 0x80000000
+WS_CHILD = 0x40000000
+WS_VISIBLE = 0x10000000
+
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
+SWP_SHOWWINDOW = 0x0040
+
+class ResizeHandle(QWidget):
+    def __init__(self, location, parent_tile, parent_app):
+        super().__init__(parent_tile)
+        self.location = location 
+        self.parent_tile = parent_tile
+        self.parent_app = parent_app
+        
+        # Edge handles are longer and thinner
+        if location in ['top', 'bottom']:
+            self.setFixedHeight(4)
+            self.setMinimumWidth(40)
+        elif location in ['left', 'right']:
+            self.setFixedWidth(4)
+            self.setMinimumHeight(40)
+        else:
+            self.setFixedSize(6, 6)
+        
+        self.my_cursor = self._get_cursor()
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setStyleSheet("background-color: black; border: 1px solid white;")
+
+    def _get_cursor(self):
+        if self.location in ['tl', 'br']: return Qt.CursorShape.SizeFDiagCursor
+        if self.location in ['tr', 'bl']: return Qt.CursorShape.SizeBDiagCursor
+        if self.location in ['top', 'bottom']: return Qt.CursorShape.SizeVerCursor
+        if self.location in ['left', 'right']: return Qt.CursorShape.SizeHorCursor
+        return Qt.CursorShape.ArrowCursor
+
+    def enterEvent(self, event):
+        self.setCursor(self.my_cursor)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.unsetCursor()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            # Set resizing flag to block drag operations
+            self.parent_tile.is_resizing = True
+            self.parent_app.start_tile_resize(self.parent_tile, self.location, event.globalPosition().toPoint())
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self.parent_app.update_tile_resize(event.globalPosition().toPoint())
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.parent_app.finish_tile_resize()
+        self.unsetCursor()
+        event.accept()
+
+class CustomWebPage(QWebEnginePage):
+    def certificateError(self, error): return True
+    
+    def javaScriptConsoleMessage(self, level, message, lineNumber, sourceID):
+        """Suppress console messages"""
+        pass
+
+class DropWebEngineView(QWebEngineView):
+    def __init__(self, parent_tile_widget):
+        super().__init__()
+        self.parent_tile_widget = parent_tile_widget
+        self.setAcceptDrops(True)
+        
+        # Connect to loadFinished signal to inject scrollbar CSS
+        self.loadFinished.connect(self.inject_scrollbar_css)
+    
+    def setZoomFactor(self, factor):
+        """Override setZoomFactor to update scrollbar CSS after zoom changes"""
+        super().setZoomFactor(factor)
+        # Re-inject scrollbar CSS with updated zoom values
+        self.update_scrollbar_css()
+    
+    def inject_scrollbar_css(self, success):
+        """Inject custom scrollbar CSS into loaded pages"""
+        if not success:
+            return
+        self.update_scrollbar_css()
+    
+    def update_scrollbar_css(self):
+        """Update scrollbar CSS with current zoom factor"""
+        # Get current zoom factor to adjust pixel values
+        zoom = self.zoomFactor()
+        
+        # Adjust pixel values inversely to zoom to maintain constant visual size
+        width = int(12 / zoom)
+        radius = int(6 / zoom)
+        border = int(2 / zoom)
+        
+        # CSS matching the app's scrollbar styling with zoom-adjusted values
+        # Using !important to override any site-specific scrollbar styles (like YouTube)
+        css = f"""
+            * {{
+                scrollbar-width: thin !important;
+                scrollbar-color: #333 #0b0b0b !important;
+            }}
+            ::-webkit-scrollbar {{
+                width: {width}px !important;
+                height: {width}px !important;
+                background: #0b0b0b !important;
+            }}
+            ::-webkit-scrollbar-thumb {{
+                background: #333 !important;
+                border-radius: {radius}px !important;
+                border: {border}px solid #0b0b0b !important;
+            }}
+            ::-webkit-scrollbar-thumb:hover {{
+                background: #555 !important;
+            }}
+            ::-webkit-scrollbar-corner {{
+                background: #0b0b0b !important;
+            }}
+        """
+        
+        # Inject CSS via JavaScript
+        js_code = f"""
+            (function() {{
+                // Remove old scrollbar style if exists
+                var oldStyle = document.getElementById('multiviewer-scrollbar-style');
+                if (oldStyle) oldStyle.remove();
+                
+                var style = document.createElement('style');
+                style.id = 'multiviewer-scrollbar-style';
+                style.textContent = `{css}`;
+                document.head.appendChild(style);
+            }})();
+        """
+        
+        self.page().runJavaScript(js_code)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat("application/x-multiviewer-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-grid-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-new-url"):
+            event.acceptProposedAction()
+        else: super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasFormat("application/x-multiviewer-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-grid-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-grid-slot-id"):
+            try:
+                # Try data from grid-tile/slot-id first as it's more specific
+                if event.mimeData().hasFormat("application/x-multiviewer-grid-tile"):
+                    txt = bytes(event.mimeData().data("application/x-multiviewer-grid-tile")).decode('utf-8')
+                elif event.mimeData().hasFormat("application/x-multiviewer-grid-slot-id"):
+                    txt = bytes(event.mimeData().data("application/x-multiviewer-grid-slot-id")).decode('utf-8')
+                else:
+                    txt = event.mimeData().text()
+                
+                data = txt.split('|')
+                # Extract list_index (position 0) and other parameters
+                list_index = int(data[0]) if len(data) > 0 else -1
+                span = int(data[1]) if len(data) > 1 else 1
+                span_rows = int(data[2]) if len(data) > 2 else span
+                span_cols = int(data[3]) if len(data) > 3 else span
+                target_slot = self.parent_tile_widget.slot_id
+                self.parent_tile_widget.parent_app.update_drop_highlight(target_slot, span, span_rows, span_cols, list_index)
+                event.acceptProposedAction()
+            except: event.ignore()
+        elif event.mimeData().hasFormat("application/x-multiviewer-new-url"):
+            self.parent_tile_widget.parent_app.update_drop_highlight(self.parent_tile_widget.slot_id, 1, 1, 1, -1)
+            event.acceptProposedAction()
+        else: super().dragMoveEvent(event)
+
+    def dragLeaveEvent(self, event):
+        self.parent_tile_widget.parent_app.clear_drop_highlight()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        self.parent_tile_widget.parent_app.clear_drop_highlight()
+        
+        # Priority: Grid Slot ID (robust against index changes)
+        if event.mimeData().hasFormat("application/x-multiviewer-grid-slot-id"):
+            try:
+                data = event.mimeData().data("application/x-multiviewer-grid-slot-id").data().decode('utf-8').split('|')
+                source_slot_id = int(data[0])
+                
+                source_list_index = -1
+                app = self.parent_tile_widget.parent_app
+                if app:
+                    for i, tile in enumerate(app.cfg['tiles']):
+                        if tile.get('slot') == source_slot_id:
+                            source_list_index = i
+                            break
+                    
+                    if source_list_index != -1:
+                        target_slot = self.parent_tile_widget.slot_id
+                        app.handle_grid_drop(source_list_index, target_slot)
+                    else:
+                        print(f"Error: Could not find tile with slot {source_slot_id}")
+                event.acceptProposedAction()
+                return
+            except Exception as e:
+                print(f"Grid slot drop error in view: {e}")
+
+        # Fallback: Grid Tile (direct index) or Sidebar Tile
+        if event.mimeData().hasFormat("application/x-multiviewer-tile") or event.mimeData().hasFormat("application/x-multiviewer-grid-tile"):
+            try:
+                txt = event.mimeData().text()
+                if not txt:
+                    if event.mimeData().hasFormat("application/x-multiviewer-grid-tile"):
+                        txt = bytes(event.mimeData().data("application/x-multiviewer-grid-tile")).decode('utf-8')
+                    elif event.mimeData().hasFormat("application/x-multiviewer-tile"):
+                        txt = bytes(event.mimeData().data("application/x-multiviewer-tile")).decode('utf-8')
+                
+                data = txt.split('|')
+                source_index = int(data[0])
+                is_sidebar_drag = event.mimeData().hasFormat("application/x-multiviewer-is-sidebar")
+                
+                target_slot = self.parent_tile_widget.slot_id
+                self.parent_tile_widget.parent_app.handle_grid_drop(source_index, target_slot, from_sidebar=is_sidebar_drag)
+                event.acceptProposedAction()
+            except Exception as e: 
+                print(f"Move error: {e}")
+                
+                target_slot = self.parent_tile_widget.slot_id
+                if hasattr(self.parent_tile_widget.parent_app, 'handle_grid_drop'):
+                    self.parent_tile_widget.parent_app.handle_grid_drop(source_index, target_slot)
+                event.acceptProposedAction()
+            
+        elif event.mimeData().hasFormat("application/x-multiviewer-new-url"):
+            try:
+                byte_data = event.mimeData().data("application/x-multiviewer-new-url")
+                decoded_text = bytes(byte_data).decode('utf-8')
+                
+                parts = decoded_text.split('|')
+                url = parts[0]
+                title = parts[1] if len(parts) > 1 else "New Source"
+                
+                app = self.parent_tile_widget.parent_app
+                app.add_tile(url, title)
+                
+                new_index = len(app.cfg['tiles']) - 1
+                app.handle_grid_drop(new_index, self.parent_tile_widget.slot_id)
+                app.trigger_apps_refresh()
+                event.acceptProposedAction()
+            except Exception as e: 
+                print(f"Insert error: {e}")
+
+class GridOverlay(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.highlight_rect = None
+        self.is_valid = True
+
+    def set_highlight(self, rect, valid=True):
+        self.highlight_rect = rect
+        self.is_valid = valid
+        self.update()
+
+    def clear(self):
+        self.highlight_rect = None
+        self.update()
+
+    def paintEvent(self, event):
+        if self.highlight_rect:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            color = QColor("#00d5ff") if self.is_valid else QColor("#ff4d4d")
+            pen = QPen(color, 3, Qt.PenStyle.SolidLine)
+            painter.setPen(pen)
+            fill_color = QColor(color)
+            fill_color.setAlpha(40)
+            painter.setBrush(fill_color)
+            painter.drawRoundedRect(self.highlight_rect, 6, 6)
+            painter.end()
+
+class EmptyGridSlot(QFrame):
+    def __init__(self, slot_id, parent_app):
+        super().__init__()
+        self.slot_id = slot_id
+        self.parent_app = parent_app
+        self.setAcceptDrops(True)
+        self.setObjectName("EmptySlot")
+        self._highlight_active = False
+        self._highlight_valid = True
+        self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(0,0,0,0)
+        self.layout.setSpacing(0)
+        self.lbl = QLabel("Empty")
+        self.lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl.setStyleSheet("color: #333; font-weight: bold; font-size: 14px;")
+        self._load_logo()
+        self.layout.addWidget(self.lbl)
+        self._base_style = "QFrame#EmptySlot { background-color: #080808; border: 1px dashed #222; border-radius: 6px; }"
+        self._highlight_style_valid = "QFrame#EmptySlot { background-color: rgba(0,213,255,25); border: 2px solid #00d5ff; border-radius: 6px; }"
+        self._highlight_style_invalid = "QFrame#EmptySlot { background-color: rgba(255,77,77,25); border: 2px solid #ff4d4d; border-radius: 6px; }"
+        self.setStyleSheet(self._base_style)
+
+    def set_drop_highlight(self, active, is_valid=True):
+        if self._highlight_active == active and self._highlight_valid == is_valid:
+            return
+        self._highlight_active = active
+        self._highlight_valid = is_valid
+        if not active:
+            self.setStyleSheet(self._base_style)
+        else:
+            self.setStyleSheet(self._highlight_style_valid if is_valid else self._highlight_style_invalid)
+
+    def _load_logo(self):
+        bg_path = resource_path("bglogo.png")
+        icon_path = resource_path("logo.ico") 
+        logo_path = bg_path if os.path.exists(bg_path) else (icon_path if os.path.exists(icon_path) else None)
+        if logo_path:
+            try:
+                src_pix = QPixmap(logo_path)
+                if not src_pix.isNull():
+                    src_pix = src_pix.scaled(100, 100, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                    final_pix = QPixmap(src_pix.size())
+                    final_pix.fill(Qt.transparent)
+                    painter = QPainter(final_pix)
+                    painter.setOpacity(0.30) 
+                    painter.drawPixmap(0, 0, src_pix)
+                    painter.end()
+                    self.lbl.setPixmap(final_pix)
+            except: pass
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat("application/x-multiviewer-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-new-url") or \
+           event.mimeData().hasFormat("application/x-multiviewer-editor-index") or \
+             event.mimeData().hasFormat("application/x-multiviewer-grid-tile") or \
+             event.mimeData().hasFormat("application/x-multiviewer-grid-slot-id"):
+            event.acceptProposedAction()
+        else: super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasFormat("application/x-multiviewer-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-grid-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-grid-slot-id"):
+            try:
+                # Try data from grid-tile/slot-id first as it's more specific
+                if event.mimeData().hasFormat("application/x-multiviewer-grid-tile"):
+                    txt = bytes(event.mimeData().data("application/x-multiviewer-grid-tile")).decode('utf-8')
+                elif event.mimeData().hasFormat("application/x-multiviewer-grid-slot-id"):
+                    txt = bytes(event.mimeData().data("application/x-multiviewer-grid-slot-id")).decode('utf-8')
+                else: 
+                    txt = event.mimeData().text()
+
+                data = txt.split('|')
+                # Extract list_index (position 0) and other parameters
+                list_index = int(data[0]) if len(data) > 0 else -1
+                span = int(data[1]) if len(data) > 1 else 1
+                span_rows = int(data[2]) if len(data) > 2 else span
+                span_cols = int(data[3]) if len(data) > 3 else span
+                self.parent_app.update_drop_highlight(self.slot_id, span, span_rows, span_cols, list_index)
+                event.acceptProposedAction()
+            except: pass
+        elif event.mimeData().hasFormat("application/x-multiviewer-new-url"):
+            self.parent_app.update_drop_highlight(self.slot_id, 1, 1, 1, -1)
+            event.acceptProposedAction()
+        else: super().dragMoveEvent(event)
+    
+    def dragLeaveEvent(self, event):
+        self.parent_app.clear_drop_highlight()
+        super().dragLeaveEvent(event)
+
+    def dragMoveEvent(self, event):
+        # Don't process drag events while resizing
+        if hasattr(self, 'is_resizing') and self.is_resizing:
+            event.ignore()
+            return
+            
+        if event.mimeData().hasFormat("application/x-multiviewer-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-grid-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-grid-slot-id"):
+            try:
+                # Try data from grid-tile/slot-id first as it's more specific
+                if event.mimeData().hasFormat("application/x-multiviewer-grid-tile"):
+                    txt = bytes(event.mimeData().data("application/x-multiviewer-grid-tile")).decode('utf-8')
+                elif event.mimeData().hasFormat("application/x-multiviewer-grid-slot-id"):
+                    txt = bytes(event.mimeData().data("application/x-multiviewer-grid-slot-id")).decode('utf-8')
+                else: 
+                    txt = event.mimeData().text()
+
+                data = txt.split('|')
+                # Extract list_index (position 0) and other parameters
+                list_index = int(data[0]) if len(data) > 0 else -1
+                span = int(data[1]) if len(data) > 1 else 1
+                span_rows = int(data[2]) if len(data) > 2 else span
+                span_cols = int(data[3]) if len(data) > 3 else span
+                self.parent_app.update_drop_highlight(self.slot_id, span, span_rows, span_cols, list_index)
+                event.acceptProposedAction()
+            except: pass
+        elif event.mimeData().hasFormat("application/x-multiviewer-new-url"):
+            self.parent_app.update_drop_highlight(self.slot_id, 1, 1, 1, -1)
+            event.acceptProposedAction()
+        else: super().dragMoveEvent(event)
+
+    def dragLeaveEvent(self, event):
+        # Don't clear highlight while resizing
+        if hasattr(self, 'is_resizing') and self.is_resizing:
+            event.ignore()
+            return
+        self.parent_app.clear_drop_highlight()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        # Don't process drop events while resizing
+        if hasattr(self, 'is_resizing') and self.is_resizing:
+            event.ignore()
+            return
+            
+        self.parent_app.clear_drop_highlight()
+        
+        if event.mimeData().hasFormat("application/x-multiviewer-grid-slot-id"):
+            try:
+                data = event.mimeData().data("application/x-multiviewer-grid-slot-id").data().decode('utf-8').split('|')
+                source_slot_id = int(data[0])
+                source_list_index = -1
+                if self.parent_app:
+                    for i, tile in enumerate(self.parent_app.cfg['tiles']):
+                        if tile.get('slot') == source_slot_id:
+                            source_list_index = i
+                            break
+                    if source_list_index != -1:
+                        self.parent_app.handle_grid_drop(source_list_index, self.slot_id)
+                    else:
+                        print(f"Error: Could not find tile with slot {source_slot_id}")
+                event.acceptProposedAction()
+                return 
+            except Exception as e:
+                print(f"Grid slot drop error: {e}")
+
+        if event.mimeData().hasFormat("application/x-multiviewer-grid-tile"):
+            try:
+                data = event.mimeData().data("application/x-multiviewer-grid-tile").data().decode('utf-8').split('|')
+                source_list_index = int(data[0])
+                if self.parent_app:
+                    self.parent_app.handle_grid_drop(source_list_index, self.slot_id)
+                event.acceptProposedAction()
+            except Exception as e:
+                print(f"Grid tile drop error: {e}")
+        
+        elif event.mimeData().hasFormat("application/x-multiviewer-editor-index"):
+            try:
+                editor_index = int(event.mimeData().data("application/x-multiviewer-editor-index").data().decode('utf-8'))
+                self.parent_app.handle_grid_drop(editor_index, self.slot_id, from_sidebar=True)
+                event.acceptProposedAction()
+            except Exception as e:
+                print(f"Editor index drop error: {e}")
+        
+        elif event.mimeData().hasFormat("application/x-multiviewer-tile"):
+            try:
+                data = event.mimeData().text().split('|')
+                source_list_index = int(data[0])
+                is_sidebar_drag = event.mimeData().hasFormat("application/x-multiviewer-is-sidebar")
+                self.parent_app.handle_grid_drop(source_list_index, self.slot_id, from_sidebar=is_sidebar_drag)
+                event.acceptProposedAction()
+            except ValueError: pass
+        
+        elif event.mimeData().hasFormat("application/x-multiviewer-new-url"):
+            try:
+                data = event.mimeData().data("application/x-multiviewer-new-url").data().decode('utf-8').split('|')
+                url = data[0]
+                title = data[1] if len(data) > 1 else "New Source"
+                self.parent_app.create_tile_from_drop(url, title, self.slot_id)
+                self.parent_app.trigger_apps_refresh()
+                event.acceptProposedAction()
+            except: pass
+
+class TileWidget(QFrame):
+    def __init__(self, index, data, parent_app):
+        super().__init__()
+        self.list_index = index 
+        self.slot_id = data.get('slot', -1)
+        self.span = data.get('span', 1) 
+        self.data = data
+        self.parent_app = parent_app
+        self.setObjectName("TileWidget")
+        
+        self.embedded_hwnd = None
+        self.native_app_width = 0   
+        self.native_app_height = 0  
+        self.is_dragging = False
+        self.drag_start_pos = None
+        self.has_loaded_once = False
+        
+        self.setAcceptDrops(True)
+        
+        self.highlight_timer = QTimer(self)
+        self.highlight_timer.setSingleShot(True)
+        self.highlight_timer.timeout.connect(self.clear_highlight)
+
+        self.native_watch_timer = QTimer(self)
+        self.native_watch_timer.setInterval(1200)
+        self.native_watch_timer.timeout.connect(self._watch_for_native_window)
+        self._native_watch_pattern = ""
+        self._native_watch_process = ""
+        
+        # Recording state
+        self.recording_timer = QTimer(self)
+        self.recording_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.recording_timer.setInterval(33)  # ~30 fps
+        self.recording_timer.timeout.connect(self._capture_frame)
+        self.recording_frames = []
+        self.recording_start_time = None
+        
+        self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(0,0,0,0)
+        self.layout.setSpacing(0)
+
+        # --- Header ---
+        self.header = QFrame()
+        self.header.setObjectName("TileHeader")
+        self.header.setFixedHeight(24)
+        self.header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.header.customContextMenuRequested.connect(self.show_context_menu)
+        
+        self.header.mousePressEvent = self.handle_header_press
+        self.header.mouseMoveEvent = self.handle_header_move
+        self.header.mouseReleaseEvent = self.handle_header_release
+        self.header.mouseDoubleClickEvent = self.handle_dbl_click
+
+        hl = QHBoxLayout(self.header)
+        hl.setContentsMargins(4, 0, 4, 0)
+        hl.setSpacing(2)
+        
+        self.lbl_name = ElidedLabel(data.get("label", ""))
+        self.lbl_name.setObjectName("TileLabel")
+        hl.addWidget(self.lbl_name, 1)
+
+        self.btn_open_ext = QPushButton()
+        self.btn_open_ext.setText("")
+        self.btn_open_ext.setObjectName("BtnOpenExt")
+        self.btn_open_ext.setFixedSize(22, 18)
+        self.btn_open_ext.clicked.connect(self.open_live_url)
+        self.btn_open_ext.setIcon(self._create_open_ext_icon())
+        self.btn_open_ext.setIconSize(QSize(16, 12))
+        self.btn_open_ext.setToolTip("Open in Browser")
+        self.btn_open_ext.setStyleSheet("QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px; } QPushButton:hover { background-color: #3a3a3a; }")
+        hl.addWidget(self.btn_open_ext)
+
+        self.btn_reload = QPushButton()
+        self.btn_reload.setText("")
+        self.btn_reload.setObjectName("BtnReload")
+        self.btn_reload.setFixedSize(22, 18)
+        self.btn_reload.clicked.connect(self.handle_reload)
+        self.btn_reload.setIcon(self._create_reload_icon())
+        self.btn_reload.setIconSize(QSize(16, 12))
+        self.btn_reload.setToolTip("Reload")
+        self.btn_reload.setStyleSheet("QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px; } QPushButton:hover { background-color: #3a3a3a; }")
+        hl.addWidget(self.btn_reload)
+
+        self.btn_screenshot = QPushButton()
+        self.btn_screenshot.setText("")
+        self.btn_screenshot.setObjectName("BtnScreenshot")
+        self.btn_screenshot.setFixedSize(22, 18)
+        self.btn_screenshot.clicked.connect(self.take_screenshot)
+        self.btn_screenshot.setToolTip("Take Screenshot")
+        self.btn_screenshot.setIcon(self._create_screenshot_icon())
+        self.btn_screenshot.setIconSize(QSize(16, 12))
+        self.btn_screenshot.setStyleSheet("QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px; } QPushButton:hover { background-color: #3a3a3a; }")
+        hl.addWidget(self.btn_screenshot)
+
+        self.btn_record = QPushButton()
+        self.btn_record.setText("")
+        self.btn_record.setObjectName("BtnRecord")
+        self.btn_record.setFixedSize(22, 18)
+        self.btn_record.clicked.connect(self.toggle_recording)
+        self.btn_record.setToolTip("Start Recording")
+        self.btn_record.setIcon(self._create_record_icon())
+        self.btn_record.setIconSize(QSize(16, 12))
+        self.btn_record.setStyleSheet("QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px; } QPushButton:hover { background-color: #3a3a3a; }")
+        self.is_recording = False
+        hl.addWidget(self.btn_record)
+
+        self.btn_close = QPushButton("×")
+        self.btn_close.setObjectName("BtnCloseTile")
+        self.btn_close.setFixedSize(22, 18)
+        self.btn_close.clicked.connect(self.handle_unassign)
+        hl.addWidget(self.btn_close)
+
+        # --- Stack (Web vs Native) ---
+        self.stack = QStackedWidget()
+        
+        # Page 0: Web
+        self.webview = DropWebEngineView(self)
+        self.webview.setStyleSheet("background-color: #1a1a1a;")
+        self.page = CustomWebPage(self.webview.parent())
+        self.page.setBackgroundColor(QColor("#1a1a1a"))
+        self.webview.setPage(self.page)
+        self.page.profile().setHttpUserAgent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        )
+        settings = self.webview.settings()
+        
+        # Page 1: Native (in scroll area for scrollbars)
+        self.native_container = QWidget()
+        self.native_container.setStyleSheet("background-color: #000;")
+        self.native_container.setMouseTracking(True)
+        
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidget(self.native_container)
+        self.scroll_area.setStyleSheet("QScrollArea { background-color: #000; border: 1px solid #333; }")
+        self.scroll_area.setWidgetResizable(False)
+        
+        self.stack.addWidget(self.webview)
+        self.stack.addWidget(self.scroll_area)
+        
+        self.layout.addWidget(self.header)
+        self.layout.addWidget(self.stack, 1)
+
+        self.default_tile_stylesheet = "QFrame#TileWidget { border: 1px solid #333; background-color: #222; border-radius: 4px; }"
+        self.setStyleSheet(self.default_tile_stylesheet)
+
+        # Native app detach/attach state
+        self.native_detached = False
+        
+        # Create resize handles in all 4 corners and 4 edges
+        self.handles = {
+            'tl': ResizeHandle('tl', self, parent_app),
+            'tr': ResizeHandle('tr', self, parent_app),
+            'bl': ResizeHandle('bl', self, parent_app),
+            'br': ResizeHandle('br', self, parent_app),
+            'top': ResizeHandle('top', self, parent_app),
+            'bottom': ResizeHandle('bottom', self, parent_app),
+            'left': ResizeHandle('left', self, parent_app),
+            'right': ResizeHandle('right', self, parent_app)
+        }
+        for h in self.handles.values():
+            h.raise_()
+        
+        # Position handles in corners
+        self.position_resize_handles()
+        
+        # Load content when tile is first created
+        self.load_content()
+
+    def handle_header_press(self, event):
+        """Handle header mouse press - start drag and highlight source"""
+        if event.button() == Qt.MouseButton.LeftButton:
+            # Check if press is on the header (not on buttons)
+            if self.header.rect().contains(event.pos()):
+                # Don't drag if clicking on buttons (approximate check)
+                x = event.pos().x()
+                if x < 30 or x > self.header.width() - 50:  # Leave space for buttons
+                    return
+
+                self.is_dragging = True
+                self.drag_start_pos = event.pos()
+
+                # Clear all previous highlights first
+                if self.parent_app:
+                    # Clear all tiles
+                    for tile in self.parent_app.tile_instances:
+                        if tile:
+                            if hasattr(tile, '_restore_tile_style'):
+                                tile._restore_tile_style()
+                            else:
+                                tile.setStyleSheet("")
+                            if hasattr(tile, 'highlight_timer'):
+                                tile.highlight_timer.stop()
+                    
+                    # Clear all editors
+                    for editor in self.parent_app.editor_widgets:
+                        editor.setStyleSheet("""
+                            QFrame#TileEditor { background-color: #1a1a1a; border: 1px solid #333; border-radius: 4px; margin: 4px 0px; }
+                        """)
+                    
+                    # Highlight this tile
+                    self.show_highlight()
+                    
+                    # Find and highlight corresponding editor in sidebar by list_index
+                    if self.list_index < len(self.parent_app.editor_widgets):
+                        matching_editor = self.parent_app.editor_widgets[self.list_index]
+                        matching_editor.setStyleSheet("""
+                            QFrame#TileEditor { background-color: #1a1a1a; border: 2px solid #00d5ff; border-radius: 4px; margin: 4px 0px; }
+                        """)
+                        # Also restart the editor timer to keep them synchronized
+                        if hasattr(matching_editor, 'highlight_timer'):
+                            matching_editor.highlight_timer.start(10000)
+                    
+                    # Start auto-fade timer (10 seconds)
+                    if hasattr(self, 'highlight_timer'):
+                        self.highlight_timer.start(10000)
+
+    def handle_header_move(self, event):
+        """Handle header mouse move - start drag if moved enough"""
+        if not hasattr(self, 'is_dragging'):
+            self.is_dragging = False
+        
+        if self.is_dragging and event.buttons() == Qt.MouseButton.LeftButton:
+            if not hasattr(self, 'drag_start_pos') or self.drag_start_pos is None:
+                return
+            
+            # Check if we've moved enough to start a drag
+            if (event.pos() - self.drag_start_pos).manhattanLength() < 10:
+                return
+            
+            # Start drag operation
+            drag = QDrag(self)
+            mime_data = QMimeData()
+            
+            # Use the tile's slot_id and list_index for grid-to-grid drag
+            # Include both span (for backward compat) and span_rows/span_cols
+            span_rows = self.data.get('span_rows', self.span)
+            span_cols = self.data.get('span_cols', self.span)
+            drag_data = f"{self.list_index}|{self.span}|{span_rows}|{span_cols}"
+            mime_data.setText(drag_data)
+            mime_data.setData("application/x-multiviewer-grid-tile", drag_data.encode('utf-8'))
+            
+            # Add slot ID for robust identification
+            slot_data = f"{self.slot_id}|{self.span}|{span_rows}|{span_cols}"
+            mime_data.setData("application/x-multiviewer-grid-slot-id", slot_data.encode('utf-8'))
+
+            drag.setMimeData(mime_data)
+            
+            # Execute drag
+            self.is_dragging = False
+            drag.exec(Qt.DropAction.MoveAction)
+
+    def handle_header_release(self, event):
+        """Handle header mouse release - reset drag state"""
+        if event.button() == Qt.MouseButton.LeftButton:
+            # Reset dragging flag to prevent stuck state
+            self.is_dragging = False
+            self.drag_start_pos = None
+
+    def handle_dbl_click(self, event):
+        """Toggle maximize on double click"""
+        if self.parent_app:
+            self.parent_app.toggle_maximize_tile(self.list_index)
+
+    def start_drag(self):
+        # Legacy method kept just in case, but logic is now in handle_header_move
+        pass
+
+    def update_visuals(self):
+        """Update tile visuals when data changes"""
+        # Update Header Label
+        if hasattr(self, 'lbl_name'):
+            self.lbl_name.setText(self.data.get("label", ""))
+        
+        # Update WebView Zoom
+        if hasattr(self, 'webview') and self.webview:
+            self.webview.setZoomFactor(self.data.get("zoom", 1.0))
+
+        # Reset detach button for non-native URLs
+        url_str = (self.data.get("url", "") or "").strip()
+        if not url_str.startswith("native://"):
+            self.native_detached = False
+            self.update_detach_button(False)
+
+    def update_detach_button(self, detached: bool):
+        """Update the header arrow button to reflect native attach/detach state."""
+        if detached:
+            self.btn_open_ext.setText("")
+            self.btn_open_ext.setIcon(self._create_open_ext_icon_detached())
+            self.btn_open_ext.setStyleSheet(
+                "QPushButton { border: 1px solid #5fff8f; border-radius: 2px; background-color: #1a4a2a; padding: 2px; } "
+                "QPushButton:hover { background-color: #235d37; }"
+            )
+        else:
+            self.btn_open_ext.setText("")
+            self.btn_open_ext.setIcon(self._create_open_ext_icon())
+            self.btn_open_ext.setStyleSheet(
+                "QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px; } "
+                "QPushButton:hover { background-color: #3a3a3a; }"
+            )
+        
+        # Also update the sidebar button if it exists
+        if hasattr(self, 'parent_app') and self.parent_app:
+            if hasattr(self.parent_app, 'editor_widgets') and self.list_index < len(self.parent_app.editor_widgets):
+                editor = self.parent_app.editor_widgets[self.list_index]
+                if editor and hasattr(editor, 'update_detach_button'):
+                    editor.update_detach_button(detached)
+
+
+    def load_content(self):
+        """Load the URL/content into this tile - handles both browser URLs and native apps"""
+        if not self.isVisible():
+            return
+        
+        # Skip if we already have an embedded window
+        if self.embedded_hwnd:
+            try:
+                import win32gui
+                if win32gui.IsWindow(self.embedded_hwnd):
+                    return
+            except (ImportError, Exception):
+                pass
+        
+        # Prefer live_url when available (matches webserver behavior)
+        base_url = (self.data.get('url', '') or '').strip()
+        live_url = (self.data.get('live_url', '') or '').strip()
+        url = live_url if live_url else base_url
+        label = self.data.get('label', '')
+        
+        # ----- SCENARIO A: Native App (native://) -----
+        if url.startswith("native://"):
+            if self.native_detached:
+                self.show_detached_state()
+                return
+            self.update_detach_button(False)
+            # Show the scroll area for native app embedding
+            if hasattr(self, 'stack'):
+                self.stack.setCurrentIndex(1)  # Page 1: Scroll area with native container
+            if hasattr(self, 'scroll_area'):
+                self.scroll_area.show()
+            
+            hwnd_str = url.replace("native://", "").strip()
+            
+            # Try to parse as HWND
+            try:
+                hwnd = int(hwnd_str)
+                try:
+                    import win32gui
+                    if win32gui.IsWindow(hwnd):
+                        self._stop_native_watch()
+                        self.embed_window(hwnd)
+                        return
+                except (ImportError, Exception):
+                    pass
+            except ValueError:
+                pass
+            
+            # HWND is dead or invalid - show searching
+            print(f"Native app HWND {hwnd_str} not found for '{label}'")
+            self.show_searching_state()
+            self._start_native_watch(label, self.data.get('native_process', ''))
+        
+        # ----- SCENARIO B: Browser URL (http://, https://, etc) -----
+        elif url:
+            self._stop_native_watch()
+            # Show webview
+            if hasattr(self, 'stack'):
+                self.stack.setCurrentIndex(0)  # Page 0: WebView
+            if hasattr(self, 'scroll_area'):
+                self.scroll_area.hide()
+            if hasattr(self, 'webview'):
+                self.webview.show()
+            
+            # Ensure protocol
+            if not url.startswith('http://') and not url.startswith('https://') and not url.startswith('file://'):
+                url = 'https://' + url
+            
+            try:
+                zoom = self.data.get('zoom', 1.0)
+                if hasattr(self, 'webview'):
+                    self.webview.setZoomFactor(float(zoom))
+                    self.webview.load(QUrl(url))
+            except Exception as e:
+                print(f"Error loading URL {url}: {e}")
+        
+        else:
+            self._stop_native_watch()
+            # No URL - show empty state
+            self.show_empty_state()
+    
+    def show_searching_state(self):
+        """Show HTML for searching state"""
+        if hasattr(self, 'stack'):
+            self.stack.setCurrentIndex(0)
+        if hasattr(self, 'webview'):
+            self.webview.setHtml(
+                '<html><body style="background: #1a1a1a; color: #ccc; font-family: Arial; '
+                'display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0;">'
+                '<div style="text-align: center;"><h2>Searching...</h2><p>Looking for application window</p></div>'
+                '</body></html>',
+                QUrl()
+            )
+
+    def _start_native_watch(self, pattern: str, process_name: str = ""):
+        pattern = (pattern or "").strip()
+        self._native_watch_pattern = pattern
+        self._native_watch_process = (process_name or "").strip()
+        if not self._native_watch_pattern and not self._native_watch_process:
+            return
+        if not self.native_watch_timer.isActive():
+            self.native_watch_timer.start()
+
+    def _stop_native_watch(self):
+        if self.native_watch_timer.isActive():
+            self.native_watch_timer.stop()
+
+    def _watch_for_native_window(self):
+        url = (self.data.get('url', '') or '').strip()
+        if not url.startswith("native://") or self.native_detached:
+            self._stop_native_watch()
+            return
+
+        if self.embedded_hwnd:
+            try:
+                import win32gui
+                if win32gui.IsWindow(self.embedded_hwnd):
+                    self._stop_native_watch()
+                    return
+            except Exception:
+                try:
+                    if ctypes.windll.user32.IsWindow(self.embedded_hwnd):
+                        self._stop_native_watch()
+                        return
+                except Exception:
+                    pass
+
+        pattern = (self._native_watch_pattern or self.data.get('label', '') or '').strip()
+        process_name = (self._native_watch_process or self.data.get('native_process', '') or '').strip()
+        if not pattern and not process_name:
+            return
+
+        hwnd = self._find_window_by_title(pattern) if pattern else None
+        if not hwnd and process_name:
+            hwnd = self._find_window_by_process_name(process_name)
+        if hwnd:
+            self.data['url'] = f"native://{hwnd}"
+            if not self.data.get('native_process') and process_name:
+                self.data['native_process'] = process_name
+            self.embed_window(hwnd)
+            self._stop_native_watch()
+
+    def _find_window_by_title(self, pattern: str):
+        pattern = (pattern or "").strip()
+        if not pattern:
+            return None
+
+        try:
+            user32 = ctypes.windll.user32
+            user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+            user32.GetWindowTextLengthW.restype = wintypes.INT
+            user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, wintypes.INT]
+            user32.GetWindowTextW.restype = wintypes.INT
+            user32.IsWindowVisible.argtypes = [wintypes.HWND]
+            user32.IsWindowVisible.restype = wintypes.BOOL
+
+            found_hwnd = [None]
+
+            def enum_callback(hwnd, lParam):
+                try:
+                    length = user32.GetWindowTextLengthW(hwnd)
+                    if length == 0:
+                        return True
+
+                    if not user32.IsWindowVisible(hwnd):
+                        return True
+
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    window_title = buf.value
+
+                    if pattern.lower() in window_title.lower():
+                        found_hwnd[0] = hwnd
+                        return False
+                except Exception:
+                    return True
+
+                return True
+
+            enum_func = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            cb = enum_func(enum_callback)
+            user32.EnumWindows(cb, 0)
+
+            return found_hwnd[0]
+        except Exception:
+            return None
+
+    def _find_window_by_process_name(self, process_name: str):
+        process_name = (process_name or "").strip().lower()
+        if not process_name:
+            return None
+
+        try:
+            user32 = ctypes.windll.user32
+            user32.IsWindowVisible.argtypes = [wintypes.HWND]
+            user32.IsWindowVisible.restype = wintypes.BOOL
+
+            found_hwnd = [None]
+
+            def enum_callback(hwnd, lParam):
+                try:
+                    if not user32.IsWindowVisible(hwnd):
+                        return True
+
+                    name = self._get_process_name_by_hwnd(hwnd)
+                    if name and name.lower() == process_name:
+                        found_hwnd[0] = hwnd
+                        return False
+                except Exception:
+                    return True
+
+                return True
+
+            enum_func = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            cb = enum_func(enum_callback)
+            user32.EnumWindows(cb, 0)
+
+            return found_hwnd[0]
+        except Exception:
+            return None
+
+    def _get_process_name_by_hwnd(self, hwnd: int) -> str:
+        try:
+            pid = wintypes.DWORD()
+            ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if not pid.value:
+                return ""
+
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = ctypes.windll.kernel32.OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value
+            )
+            if not handle:
+                return ""
+
+            MAX_PATH = 260
+            buffer = ctypes.create_unicode_buffer(MAX_PATH)
+            length = ctypes.windll.psapi.GetModuleFileNameExW(
+                handle, None, buffer, MAX_PATH
+            )
+            ctypes.windll.kernel32.CloseHandle(handle)
+
+            if length:
+                return os.path.basename(buffer.value)
+            return ""
+        except Exception:
+            return ""
+    
+    def show_empty_state(self):
+        """Show HTML for empty state"""
+        if hasattr(self, 'stack'):
+            self.stack.setCurrentIndex(0)
+        if hasattr(self, 'webview'):
+            self.webview.setHtml(
+                '<html><body style="background: #1a1a1a; color: #666; font-family: Arial; '
+                'display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0;">'
+                '<div style="text-align: center;"><h2>NO URL</h2><p>Add a URL in Sources</p></div>'
+                '</body></html>',
+                QUrl()
+            )
+
+    def show_detached_state(self):
+        """Show placeholder when native app is detached back to Windows."""
+        self._stop_native_watch()
+        if hasattr(self, 'stack'):
+            self.stack.setCurrentIndex(0)
+        if hasattr(self, 'webview'):
+            self.webview.setHtml(
+                '<html><body style="background: #1a1a1a; color: #ccc; font-family: Arial; '
+                'display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0;">'
+                '<div style="text-align: center;"><h2>Detached</h2><p>App returned to Windows</p></div>'
+                '</body></html>',
+                QUrl()
+            )
+    
+    def embed_window(self, hwnd):
+        """Embed native window into the tile with smart sizing"""
+        try:
+            if not hwnd:
+                print(f"[TILE EMBED] No hwnd provided")
+                return
+            
+            print(f"[TILE EMBED] Starting embed for hwnd={hwnd}")
+            
+            user32 = ctypes.windll.user32
+            
+            # Get SLOT size (tile widget dimensions) FIRST
+            tile_width = self.width()
+            tile_height = self.height()
+            print(f"[TILE EMBED] Tile slot size: {tile_width}x{tile_height}")
+            
+            # Header takes up 24 pixels, native_container gets the rest
+            header_height = 24
+            available_width = tile_width
+            available_height = max(tile_height - header_height, 100)  # Minimum 100px height
+            print(f"[TILE EMBED] Available space for app: {available_width}x{available_height}")
+
+            if hasattr(self, 'scroll_area') and self.scroll_area:
+                viewport = self.scroll_area.viewport()
+                if viewport:
+                    viewport_width = viewport.width()
+                    viewport_height = viewport.height()
+                    if viewport_width > 0 and viewport_height > 0:
+                        available_width = viewport_width
+                        available_height = viewport_height
+            
+            # Get parent widget handle
+            parent_hwnd = int(self.native_container.winId())
+            print(f"[TILE EMBED] parent_hwnd={parent_hwnd}")
+            
+            # Embed the window (dit verwijdert borders en maakt het een child window)
+            print(f"[TILE EMBED] Calling embed_external_window...")
+            success = embed_external_window(parent_hwnd, hwnd)
+            print(f"[TILE EMBED] embed_external_window returned: {success}")
+            
+            if success:
+                self._stop_native_watch()
+                # AFTER embedding, try to get native app's CLIENT AREA size
+                # Dit kan nu beter werken omdat window is embedded
+                client_rect = ctypes.wintypes.RECT()
+                is_valid = user32.GetClientRect(hwnd, ctypes.byref(client_rect))
+                print(f"[TILE EMBED] GetClientRect result={is_valid}")
+                
+                client_width = client_rect.right - client_rect.left
+                client_height = client_rect.bottom - client_rect.top
+                print(f"[TILE EMBED] Native client area: {client_width}x{client_height}")
+                
+                # Store the hwnd and NATIVE size for later reference
+                self.embedded_hwnd = hwnd
+                if not self.data.get('native_process'):
+                    process_name = self._get_process_name_by_hwnd(hwnd)
+                    if process_name:
+                        self.data['native_process'] = process_name
+                self.data['url'] = f"native://{hwnd}"
+                # If GetClientRect returns 0 (window not ready), use available size
+                self.native_app_width = client_width if client_width > 0 else available_width
+                self.native_app_height = client_height if client_height > 0 else available_height
+                print(f"[TILE EMBED] Stored native app size: {self.native_app_width}x{self.native_app_height}")
+                
+                # Smart sizing: use native size or slot size, whichever is LARGER
+                # Als slot groter is: scale app naar slot
+                # Als slot kleiner is: keep app op native size, show scrollbars
+                
+                display_width = max(self.native_app_width, available_width)
+                display_height = max(self.native_app_height, available_height)
+                
+                print(f"[TILE EMBED] Smart size: display={display_width}x{display_height} (native={self.native_app_width}x{self.native_app_height}, available={available_width}x{available_height})")
+                
+                if hasattr(self, 'scroll_area') and self.scroll_area:
+                    if display_width <= available_width and display_height <= available_height:
+                        display_width = available_width
+                        display_height = available_height
+                        self.scroll_area.setWidgetResizable(True)
+                        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                        self.scroll_area.horizontalScrollBar().setValue(0)
+                        self.scroll_area.verticalScrollBar().setValue(0)
+                    else:
+                        self.scroll_area.setWidgetResizable(False)
+                        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+                # Set container to display size
+                self.native_container.setFixedSize(display_width, display_height)
+                
+                # Resize embedded window to display size
+                user32.SetWindowPos(
+                    hwnd,
+                    0,  # No Z-order change
+                    0, 0,  # Position at 0,0
+                    display_width, display_height,
+                    SWP_NOZORDER | SWP_FRAMECHANGED
+                )
+                
+                self.native_container.show()
+                
+                # Show scroll area with native container
+                self.scroll_area.show()
+                self.stack.setCurrentIndex(1)  # Show scroll area
+                self.update_detach_button(False)
+            else:
+                # Failed to embed - show error
+                self.release_window()
+                self.scroll_area.hide()
+                self.stack.setCurrentIndex(0)
+                self.webview.show()
+                self.show_empty_state()
+        except Exception as e:
+            print(f"Embed window error: {e}")
+            import traceback
+            traceback.print_exc()
+            self.release_window()
+    
+    def release_window(self):
+        """Release embedded window"""
+        try:
+            if self.embedded_hwnd:
+                release_external_window(self.embedded_hwnd)
+                self.embedded_hwnd = None
+        except Exception as e:
+            print(f"Release window error: {e}")
+
+    def on_embed_success(self, hwnd=None):
+        if hwnd:
+            self.data['url'] = f"native://{hwnd}"
+            self.embed_window(hwnd)
+        else:
+            self._stop_native_watch()
+
+    def on_embed_failed(self, reason=""):
+        self.show_searching_state()
+        pattern = (self.data.get('label', '') or '').strip()
+        process_name = (self.data.get('native_process', '') or '').strip()
+        if pattern or process_name:
+            self._start_native_watch(pattern, process_name)
+
+    def showEvent(self, event):
+        """Load content when tile becomes visible - but skip if app is minimized"""
+        super().showEvent(event)
+        print(f"[TileWidget] showEvent triggered for slot {self.slot_id}, label={self.data.get('label', '')}, url={self.data.get('url', '')}")
+
+        # Refresh button styling to ensure no duplicate icons
+        self._refresh_header_buttons()
+        
+        # Avoid reloading content when the widget is shown due to layout moves
+        if self.has_loaded_once:
+            return
+        
+        # Don't load content if the parent app window is minimized
+        if hasattr(self, 'parent_app') and self.parent_app and hasattr(self.parent_app, 'is_minimized'):
+            if self.parent_app.is_minimized:
+                print(f"[TileWidget] Skipping load_content - app is minimized")
+                return
+        
+        self.load_content()
+        self.has_loaded_once = True
+    
+    def _refresh_header_buttons(self):
+        """Ensure header buttons have correct icons and no text"""
+        if hasattr(self, 'btn_open_ext'):
+            self.update_detach_button(getattr(self, 'native_detached', False))
+        if hasattr(self, 'btn_reload'):
+            self.btn_reload.setText("")
+            self.btn_reload.setIcon(self._create_reload_icon())
+        if hasattr(self, 'btn_screenshot'):
+            self.btn_screenshot.setText("")
+            self.btn_screenshot.setIcon(self._create_screenshot_icon())
+        if hasattr(self, 'btn_record'):
+            self.btn_record.setText("")
+            self.btn_record.setIcon(self._create_record_icon())
+
+    def resizeEvent(self, event):
+        """Handle tile resize - also resize embedded window with smart sizing"""
+        super().resizeEvent(event)
+        
+        # Position resize handles in corners
+        self.position_resize_handles()
+        self.refresh_native_layout()
+
+    def refresh_native_layout(self):
+        if not (hasattr(self, 'embedded_hwnd') and self.embedded_hwnd):
+            return
+
+        try:
+            tile_width = self.width()
+            tile_height = self.height()
+            
+            header_height = 24
+            available_width = tile_width
+            available_height = max(tile_height - header_height, 100)
+
+            if hasattr(self, 'scroll_area') and self.scroll_area:
+                viewport = self.scroll_area.viewport()
+                if viewport:
+                    viewport_width = viewport.width()
+                    viewport_height = viewport.height()
+                    if viewport_width > 0 and viewport_height > 0:
+                        available_width = viewport_width
+                        available_height = viewport_height
+            
+            if hasattr(self, 'native_app_width') and hasattr(self, 'native_app_height'):
+                display_width = max(self.native_app_width, available_width)
+                display_height = max(self.native_app_height, available_height)
+            else:
+                display_width = available_width
+                display_height = available_height
+            
+            print(f"[TILE RESIZE] New tile size: {tile_width}x{tile_height}, display: {display_width}x{display_height}")
+            
+            if hasattr(self, 'scroll_area') and self.scroll_area:
+                if display_width <= available_width and display_height <= available_height:
+                    display_width = available_width
+                    display_height = available_height
+                    self.scroll_area.setWidgetResizable(True)
+                    self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                    self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                    self.scroll_area.horizontalScrollBar().setValue(0)
+                    self.scroll_area.verticalScrollBar().setValue(0)
+                else:
+                    self.scroll_area.setWidgetResizable(False)
+                    self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                    self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+            self.native_container.setFixedSize(display_width, display_height)
+            
+            user32 = ctypes.windll.user32
+            user32.SetWindowPos(
+                self.embedded_hwnd, 0, 0, 0, display_width, display_height,
+                SWP_NOZORDER | SWP_FRAMECHANGED
+            )
+        except Exception as e:
+            print(f"[TILE RESIZE] Error resizing embedded window: {e}")
+    
+    def position_resize_handles(self):
+        """Position resize handles in the 4 corners and 4 edges of the tile"""
+        if not hasattr(self, 'handles'):
+            return
+        
+        w, h = self.width(), self.height()
+        corner = self.handles['tl']
+        s = min(corner.width(), corner.height())  # Corner handle size
+        
+        # Position corner handles
+        self.handles['tl'].move(0, 0)
+        self.handles['tr'].move(w - s, 0)
+        self.handles['bl'].move(0, h - s)
+        self.handles['br'].move(w - s, h - s)
+        
+        # Position edge handles (centered on each edge)
+        # Top edge - centered horizontally
+        top_handle = self.handles['top']
+        top_handle.setFixedWidth(w - 2*s)  # Span between corners
+        top_handle.move(s, 0)
+        
+        # Bottom edge - centered horizontally
+        bottom_handle = self.handles['bottom']
+        bottom_handle.setFixedWidth(w - 2*s)
+        bottom_handle.move(s, h - bottom_handle.height())
+        
+        # Left edge - centered vertically
+        left_handle = self.handles['left']
+        left_handle.setFixedHeight(h - 2*s)  # Span between corners
+        left_handle.move(0, s)
+        
+        # Right edge - centered vertically
+        right_handle = self.handles['right']
+        right_handle.setFixedHeight(h - 2*s)
+        right_handle.move(w - right_handle.width(), s)
+        
+        # Zorg dat ze altijd bovenop everything blijven
+        for h in self.handles.values():
+            h.raise_()
+
+    def handle_unassign(self):
+        self.parent_app.unassign_tile(self.list_index)
+
+    def open_live_url(self):
+        import webbrowser
+        # Prefer live_url when available (matches webserver behavior)
+        base_url = (self.data.get('url', '') or '').strip()
+        live_url = (self.data.get('live_url', '') or '').strip()
+        url = live_url if live_url else base_url
+        if not url:
+            return
+
+        if url.startswith("native://"):
+            try:
+                hwnd_str = url.replace("native://", "")
+                hwnd = int(hwnd_str)
+            except Exception:
+                self.show_searching_state()
+                pattern = (self.data.get('label', '') or '').strip()
+                process_name = (self.data.get('native_process', '') or '').strip()
+                if pattern or process_name:
+                    self._start_native_watch(pattern, process_name)
+                return
+
+            if self.native_detached:
+                # Re-embed into tile
+                self.native_detached = False
+                self.update_detach_button(False)
+                self.embed_window(hwnd)
+            else:
+                # Release back to Windows
+                self.native_detached = True
+                self.update_detach_button(True)
+                self.release_window()
+                self.show_detached_state()
+            return
+
+        webbrowser.open(url)
+
+    def handle_reload(self):
+        # Prefer live_url when available (matches webserver behavior)
+        base_url = (self.data.get('url', '') or '').strip()
+        live_url = (self.data.get('live_url', '') or '').strip()
+        url = live_url if live_url else base_url
+        if not url:
+            return
+
+        if url.startswith("native://"):
+            # Force re-capture for native apps
+            self.native_detached = False
+            self.update_detach_button(False)
+            self.release_window()
+            self.show_searching_state()
+
+            pattern = (self.data.get('label', '') or '').strip()
+            process_name = (self.data.get('native_process', '') or '').strip()
+            if pattern or process_name:
+                self._start_native_watch(pattern, process_name)
+
+            hwnd = None
+            if process_name:
+                hwnd = self._find_window_by_process_name(process_name)
+            if not hwnd and pattern:
+                hwnd = self._find_window_by_title(pattern)
+
+            if hwnd:
+                self.data['url'] = f"native://{hwnd}"
+                self.embed_window(hwnd)
+                self._stop_native_watch()
+            return
+
+        if hasattr(self, 'webview'):
+            self.webview.reload()
+
+    def show_context_menu(self, pos):
+        # We delegeren dit naar de main app, die weet beter wat er moet gebeuren
+        # Of we bouwen het hier, maar het roept main app functies aan.
+        # Voor nu: laat main app het doen als die methode bestaat, anders negeer.
+        # Maar de originele code deed dit anders (het was in MainWindow).
+        
+        # Omdat context menu in MainWindow zat, roepen we MainWindow aan?
+        # Nee, TileWidget had geen context menu in de oude code? 
+        # Jawel: self.header.customContextMenuRequested.connect(self.show_context_menu) in de oude main.py?
+        # Laten we kijken naar de oude main.py... TileWidget had show_context_menu.
+        
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        action_refresh = menu.addAction("Reload")
+        action_refresh.triggered.connect(self.handle_reload)
+        
+        action_close = menu.addAction("Remove from Grid")
+        action_close.triggered.connect(self.handle_unassign)
+        
+        menu.exec(self.header.mapToGlobal(pos))
+        
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat("application/x-multiviewer-grid-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-tile") or \
+           event.mimeData().hasFormat("application/x-multiviewer-new-url"):
+            event.acceptProposedAction()
+            self.show_highlight()
+        else: super().dragEnterEvent(event)
+
+    def dragLeaveEvent(self, event):
+        self.clear_highlight()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        self.clear_highlight()
+        
+        if event.mimeData().hasFormat("application/x-multiviewer-grid-tile"):
+            # Swap tiles
+            try:
+                data = event.mimeData().data("application/x-multiviewer-grid-tile").data().decode('utf-8').split('|')
+                source_index = int(data[0])
+                if source_index != self.list_index:
+                    self.parent_app.swap_tiles(source_index, self.list_index)
+            except: pass
+            
+        elif event.mimeData().hasFormat("application/x-multiviewer-tile"):
+            # Replace tile with dragging app
+            pass 
+        
+        event.accept()
+
+    def show_highlight(self):
+        if self.is_recording:
+            self.setStyleSheet("QFrame#TileWidget { border: 2px solid #ff3b3b; background-color: #222; border-radius: 4px; }")
+        else:
+            self.setStyleSheet("QFrame#TileWidget { border: 2px solid #00d5ff; background-color: #222; border-radius: 4px; }")
+
+    def clear_highlight(self):
+        self._restore_tile_style()
+        
+        # Also clear the corresponding editor highlight
+        if hasattr(self, 'parent_app') and self.parent_app:
+            if hasattr(self.parent_app, 'editor_widgets') and self.list_index < len(self.parent_app.editor_widgets):
+                editor = self.parent_app.editor_widgets[self.list_index]
+                if editor:
+                    editor.setStyleSheet("""
+                        QFrame#TileEditor { background-color: #1a1a1a; border: 1px solid #333; border-radius: 4px; margin: 4px 0px; }
+                    """)
+                    if hasattr(editor, 'highlight_timer'):
+                        editor.highlight_timer.stop()
+
+    def _restore_tile_style(self):
+        if self.is_recording:
+            self.setStyleSheet("QFrame#TileWidget { border: 2px solid #ff3b3b; background-color: #222; border-radius: 4px; }")
+        else:
+            self.setStyleSheet(self.default_tile_stylesheet)
+
+    def _create_open_ext_icon(self):
+        """Create a custom open external icon: arrow pointing up-right"""
+        from PySide6.QtGui import QPixmap, QPainter, QPen, QColor
+        from PySide6.QtCore import Qt, QSize
+        
+        pixmap = QPixmap(QSize(16, 12))
+        pixmap.fill(Qt.transparent)
+        
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        
+        pen = QPen(QColor("#888888"), 1.5)
+        painter.setPen(pen)
+        
+        # Arrow pointing up-right
+        painter.drawLine(2, 10, 14, 2)  # Diagonal
+        painter.drawLine(14, 2, 14, 6)  # Down from top-right
+        painter.drawLine(14, 2, 10, 2)  # Left from top-right
+        
+        painter.end()
+        
+        icon = QIcon(pixmap)
+        return icon
+
+    def _create_open_ext_icon_detached(self):
+        """Create a custom open external icon for detached: arrow down-left"""
+        from PySide6.QtGui import QPixmap, QPainter, QPen, QColor
+        from PySide6.QtCore import Qt, QSize
+        
+        pixmap = QPixmap(QSize(16, 12))
+        pixmap.fill(Qt.transparent)
+        
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        
+        pen = QPen(QColor("#5fff8f"), 1.5)
+        painter.setPen(pen)
+        
+        # Arrow pointing down-left
+        painter.drawLine(14, 2, 2, 10)  # Diagonal
+        painter.drawLine(2, 10, 2, 6)   # Up from bottom-left
+        painter.drawLine(2, 10, 6, 10)  # Right from bottom-left
+        
+        painter.end()
+        
+        icon = QIcon(pixmap)
+        return icon
+    
+    def _create_reload_icon(self):
+        """Create a custom reload icon: circular arrow"""
+        from PySide6.QtGui import QPixmap, QPainter, QPen, QColor
+        from PySide6.QtCore import Qt, QSize, QRect
+        
+        pixmap = QPixmap(QSize(16, 12))
+        pixmap.fill(Qt.transparent)
+        
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        
+        pen = QPen(QColor("#888888"), 1.5)
+        painter.setPen(pen)
+        
+        # Circular arrow (reload icon)
+        # Draw arc (3/4 circle)
+        rect = QRect(2, 1, 10, 10)
+        painter.drawArc(rect, 45 * 16, 270 * 16)
+        
+        # Arrow head pointing right-down
+        painter.drawLine(12, 6, 14, 4)
+        painter.drawLine(14, 4, 12, 2)
+        
+        painter.end()
+        
+        icon = QIcon(pixmap)
+        return icon
+
+    def _create_screenshot_icon(self):
+        """Create a custom screenshot icon: frame with only corners"""
+        from PySide6.QtGui import QPixmap, QPainter, QPen, QColor
+        from PySide6.QtCore import Qt, QSize
+        
+        pixmap = QPixmap(QSize(16, 12))
+        pixmap.fill(Qt.transparent)
+        
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        
+        # Draw frame with only corners
+        pen = QPen(QColor("#888888"), 1)
+        painter.setPen(pen)
+        
+        # Corner size
+        corner_size = 3
+        
+        # Top-left corner
+        painter.drawLine(0, corner_size, 0, 0)
+        painter.drawLine(0, 0, corner_size, 0)
+        
+        # Top-right corner
+        painter.drawLine(16 - corner_size, 0, 16, 0)
+        painter.drawLine(16, 0, 16, corner_size)
+        
+        # Bottom-left corner
+        painter.drawLine(0, 12 - corner_size, 0, 12)
+        painter.drawLine(0, 12, corner_size, 12)
+        
+        # Bottom-right corner
+        painter.drawLine(16 - corner_size, 12, 16, 12)
+        painter.drawLine(16, 12 - corner_size, 16, 12)
+        
+        painter.end()
+        
+        icon = QIcon(pixmap)
+        return icon
+    
+    def _create_record_icon(self):
+        """Create a custom record icon: red circle in square"""
+        from PySide6.QtGui import QPixmap, QPainter, QColor, QBrush
+        from PySide6.QtCore import Qt, QSize, QRect
+        
+        pixmap = QPixmap(QSize(16, 12))
+        pixmap.fill(Qt.transparent)
+        
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        
+        # Draw red circle in center
+        brush = QBrush(QColor("#ff3333"))
+        painter.setBrush(brush)
+        painter.setPen(Qt.NoPen)
+        
+        # Circle centered in square
+        circle_radius = 4
+        circle_x = 8 - circle_radius
+        circle_y = 6 - circle_radius
+        painter.drawEllipse(QRect(circle_x, circle_y, circle_radius * 2, circle_radius * 2))
+        
+        painter.end()
+        
+        icon = QIcon(pixmap)
+        return icon
+    
+    def _create_record_icon_recording(self):
+        """Create a custom record icon for active recording: brighter red circle"""
+        from PySide6.QtGui import QPixmap, QPainter, QColor, QBrush
+        from PySide6.QtCore import Qt, QSize, QRect
+        
+        pixmap = QPixmap(QSize(16, 12))
+        pixmap.fill(Qt.transparent)
+        
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        
+        # Draw brighter red circle for recording state
+        brush = QBrush(QColor("#ff6666"))
+        painter.setBrush(brush)
+        painter.setPen(Qt.NoPen)
+        
+        # Circle centered in square
+        circle_radius = 4
+        circle_x = 8 - circle_radius
+        circle_y = 6 - circle_radius
+        painter.drawEllipse(QRect(circle_x, circle_y, circle_radius * 2, circle_radius * 2))
+        
+        painter.end()
+        
+        icon = QIcon(pixmap)
+        return icon
+
+    def take_screenshot(self):
+        """Take a screenshot of this tile"""
+        from datetime import datetime
+        import os
+        import ctypes
+        from ctypes import wintypes
+        
+        # Get Windows Pictures folder (works on any language)
+        CSIDL_MYPICTURES = 0x27
+        buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+        ctypes.windll.shell32.SHGetFolderPathW(None, CSIDL_MYPICTURES, None, 0, buf)
+        pictures_folder = buf.value
+        
+        # Create screenshots folder
+        screenshots_dir = os.path.join(pictures_folder, "Multiviewer Screenshots")
+        os.makedirs(screenshots_dir, exist_ok=True)
+        
+        # Generate filename with timestamp
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        label = self.data.get('label', 'tile').replace(' ', '_')
+        filename = f"{label}_{timestamp}.png"
+        filepath = os.path.join(screenshots_dir, filename)
+        
+        # Capture the tile
+        pixmap = self._capture_tile_pixmap()
+        pixmap.save(filepath, "PNG")
+        
+        # Show feedback
+        if self.parent_app:
+            self.parent_app.update_status(f"Screenshot saved: {filepath}")
+            self.parent_app.set_last_capture(filepath, "Screenshot")
+        
+        # Flash the tile border to indicate screenshot taken
+        original_style = self.styleSheet()
+        self.setStyleSheet("QFrame#TileWidget { border: 3px solid #00ff00; background-color: #222; border-radius: 4px; }")
+        QTimer.singleShot(200, lambda: self.setStyleSheet(original_style))
+    
+    def toggle_recording(self):
+        """Toggle screen recording for this tile"""
+        if not self.is_recording:
+            self.start_recording()
+        else:
+            self.stop_recording()
+    
+    def start_recording(self):
+        """Start recording this tile"""
+        from datetime import datetime
+        import os
+        import ctypes
+        from ctypes import wintypes
+        
+        # Get Windows Videos folder and create directory upfront
+        CSIDL_MYVIDEO = 0x0e
+        buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+        ctypes.windll.shell32.SHGetFolderPathW(None, CSIDL_MYVIDEO, None, 0, buf)
+        videos_folder = buf.value
+        
+        # Create recordings folder NOW so user can find it
+        self.recordings_dir = os.path.join(videos_folder, "Multiviewer Recordings")
+        os.makedirs(self.recordings_dir, exist_ok=True)
+        
+        self.is_recording = True
+        self.recording_frames = []
+        self.recording_start_time = datetime.now()
+
+        # Highlight tile while recording
+        self._restore_tile_style()
+        
+        # Update button to show recording state (red circle icon with red background)
+        self.btn_record.setText("")
+        self.btn_record.setIcon(self._create_record_icon_recording())
+        self.btn_record.setStyleSheet("background-color: #3a0000; border: 1px solid #660000;")
+        self.btn_record.setToolTip("Stop Recording")
+        
+        # Start capturing frames
+        self.recording_timer.start()
+        QTimer.singleShot(0, self._capture_frame)
+        
+        if self.parent_app:
+            self.parent_app.update_status(f"Recording started... (saving to: {self.recordings_dir})")
+    
+    def stop_recording(self):
+        """Stop recording and save video"""
+        self.is_recording = False
+        self.recording_timer.stop()
+        
+        # Reset button appearance
+        self.btn_record.setText("")
+        self.btn_record.setIcon(self._create_record_icon())
+        self.btn_record.setStyleSheet("QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px; } QPushButton:hover { background-color: #3a3a3a; }")
+        self.btn_record.setToolTip("Start Recording")
+
+        # Remove recording highlight
+        self._restore_tile_style()
+        
+        if not self.recording_frames:
+            # Try one last capture (handles cases where timer didn't fire)
+            self._capture_frame()
+
+        if len(self.recording_frames) > 0:
+            if self.recording_start_time is None:
+                from datetime import datetime
+                self.recording_start_time = datetime.now()
+            self._save_recording()
+        else:
+            if self.parent_app:
+                self.parent_app.update_status("Recording stopped (no frames captured)")
+        
+        if self.parent_app:
+            self.parent_app.update_status("Recording stopped")
+    
+    def _capture_frame(self):
+        """Capture a single frame during recording"""
+        if self.is_recording:
+            pixmap = self._capture_tile_pixmap()
+            # For web tiles, remove the 2px recording border from the capture
+            url_str = (self.data.get("url", "") or "").strip()
+            if not url_str.startswith("native://"):
+                border = 2
+                if pixmap and not pixmap.isNull():
+                    w = pixmap.width()
+                    h = pixmap.height()
+                    if w > border * 2 and h > border * 2:
+                        pixmap = pixmap.copy(border, border, w - (border * 2), h - (border * 2))
+            self.recording_frames.append(pixmap)
+
+    def _capture_tile_pixmap(self):
+        """Capture tile contents, including native apps when embedded."""
+        # Prefer native window capture when we have an embedded HWND
+        try:
+            if self.embedded_hwnd:
+                import win32gui
+                if win32gui.IsWindow(self.embedded_hwnd):
+                    import win32ui
+                    import win32con
+                    from PySide6.QtGui import QImage, QPixmap, QGuiApplication
+
+                    hwnd = self.embedded_hwnd
+                    # First try a screen grab of the viewport area (matches tile slot size)
+                    screen = QGuiApplication.primaryScreen()
+                    if screen and hasattr(self, 'scroll_area') and self.scroll_area:
+                        try:
+                            viewport = self.scroll_area.viewport()
+                            global_pos = viewport.mapToGlobal(viewport.rect().topLeft())
+                            width = viewport.width()
+                            height = viewport.height()
+                            if width > 0 and height > 0:
+                                pix = screen.grabWindow(0, global_pos.x(), global_pos.y(), width, height)
+                                if not pix.isNull():
+                                    return pix
+                        except Exception:
+                            pass
+
+                    # Then try screen grab of the window itself (may include desktop around it)
+                    if screen:
+                        pix = screen.grabWindow(hwnd)
+                        if not pix.isNull():
+                            return pix
+
+                    left, top, right, bottom = win32gui.GetClientRect(hwnd)
+                    width = right - left
+                    height = bottom - top
+                    if width > 0 and height > 0:
+                        hwnd_dc = win32gui.GetWindowDC(hwnd)
+                        mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
+                        save_dc = mfc_dc.CreateCompatibleDC()
+                        bmp = win32ui.CreateBitmap()
+                        bmp.CreateCompatibleBitmap(mfc_dc, width, height)
+                        save_dc.SelectObject(bmp)
+
+                        try:
+                            result = win32gui.PrintWindow(hwnd, save_dc.GetSafeHdc(), 2)
+                            if result == 1:
+                                bmp_info = bmp.GetInfo()
+                                bmp_str = bmp.GetBitmapBits(True)
+                                image = QImage(
+                                    bmp_str,
+                                    bmp_info['bmWidth'],
+                                    bmp_info['bmHeight'],
+                                    QImage.Format.Format_RGB32
+                                )
+                                return QPixmap.fromImage(image.copy())
+                        finally:
+                            win32gui.DeleteObject(bmp.GetHandle())
+                            save_dc.DeleteDC()
+                            mfc_dc.DeleteDC()
+                            win32gui.ReleaseDC(hwnd, hwnd_dc)
+        except Exception:
+            pass
+
+        # Fallback for web tiles or when native capture fails
+        return self.grab()
+    
+    def _save_recording(self):
+        """Save recorded frames as video using imageio (MP4) or GIF"""
+        try:
+            from datetime import datetime
+            import os
+            
+            if not hasattr(self, 'recordings_dir'):
+                import ctypes
+                from ctypes import wintypes
+                CSIDL_MYVIDEO = 0x0e
+                buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+                ctypes.windll.shell32.SHGetFolderPathW(None, CSIDL_MYVIDEO, None, 0, buf)
+                videos_folder = buf.value
+                self.recordings_dir = os.path.join(videos_folder, "Multiviewer Recordings")
+                os.makedirs(self.recordings_dir, exist_ok=True)
+            
+            # Generate filename
+            timestamp = self.recording_start_time.strftime("%Y%m%d_%H%M%S")
+            label = self.data.get('label', 'tile').replace(' ', '_')
+            
+            if not self.recording_frames:
+                if self.parent_app:
+                    self.parent_app.update_status("No frames recorded")
+                print("[RECORDING] No frames to save")
+                return
+            
+            print(f"[RECORDING] Saving {len(self.recording_frames)} frames to {self.recordings_dir}")
+            
+            # Try MP4 with imageio first
+            try:
+                import imageio
+                import numpy as np
+                
+                filename = f"{label}_{timestamp}.mp4"
+                filepath = os.path.join(self.recordings_dir, filename)
+                
+                # Get dimensions from first frame
+                first_frame = self.recording_frames[0]
+                width = first_frame.width()
+                height = first_frame.height()
+                
+                print(f"[RECORDING] Creating MP4: {width}x{height} @ 30fps using imageio")
+                
+                # Write MP4 using imageio writer (handles stride correctly)
+                print(f"[RECORDING] Writing MP4 to disk...")
+                writer = imageio.get_writer(filepath, fps=30, codec='libx264', pixelformat='yuv420p')
+                try:
+                    for i, pixmap in enumerate(self.recording_frames):
+                        image = pixmap.toImage()
+                        image = image.convertToFormat(image.Format.Format_RGB888)
+
+                        width = image.width()
+                        height = image.height()
+                        data = image.bits().tobytes()
+                        bytes_per_line = image.bytesPerLine()
+                        arr = np.frombuffer(data, dtype=np.uint8).reshape(height, bytes_per_line)
+                        arr = arr[:, :width * 3]
+                        frame = arr.reshape(height, width, 3)
+
+                        writer.append_data(frame)
+                        if (i + 1) % 10 == 0:
+                            print(f"[RECORDING]   Wrote frame {i + 1}/{len(self.recording_frames)}")
+                finally:
+                    writer.close()
+                
+                print(f"[RECORDING] MP4 saved successfully: {filepath}")
+                if self.parent_app:
+                    self.parent_app.update_status(f"MP4 Recording saved: {filepath}")
+                    self.parent_app.set_last_capture(filepath, "Recording")
+                
+            except Exception as e:
+                print(f"[RECORDING] MP4 failed ({type(e).__name__}: {str(e)}), trying GIF fallback...")
+                
+                # Fallback: save as GIF with PIL
+                try:
+                    from PIL import Image
+                    
+                    filename = f"{label}_{timestamp}.gif"
+                    filepath = os.path.join(self.recordings_dir, filename)
+                    
+                    print(f"[RECORDING] Creating GIF with {len(self.recording_frames)} frames")
+                    
+                    # Convert QPixmap frames to PIL Images
+                    pil_frames = []
+                    for i, pixmap in enumerate(self.recording_frames):
+                        # Save pixmap as temporary PNG and load with PIL
+                        temp_path = os.path.join(self.recordings_dir, f"_frame_{i}.png")
+                        pixmap.save(temp_path)
+                        pil_frames.append(Image.open(temp_path))
+                    
+                    # Save as animated GIF
+                    if pil_frames:
+                        pil_frames[0].save(
+                            filepath,
+                            save_all=True,
+                            append_images=pil_frames[1:],
+                            duration=33,
+                            loop=0,
+                            optimize=False
+                        )
+                        
+                        print(f"[RECORDING] GIF saved successfully: {filepath}")
+                        if self.parent_app:
+                            self.parent_app.update_status(f"GIF Recording saved: {filepath}")
+                            self.parent_app.set_last_capture(filepath, "Recording")
+                        
+                        # Cleanup temp frame files
+                        for i in range(len(pil_frames)):
+                            temp_path = os.path.join(self.recordings_dir, f"_frame_{i}.png")
+                            try:
+                                os.remove(temp_path)
+                            except:
+                                pass
+                    
+                except Exception as gif_error:
+                    print(f"[RECORDING] GIF fallback also failed: {type(gif_error).__name__}: {str(gif_error)}")
+                    if self.parent_app:
+                        self.parent_app.update_status(f"Recording save failed: {str(gif_error)}")
+            
+        except Exception as e:
+            print(f"[RECORDING] Fatal error: {type(e).__name__}: {str(e)}")
+            if self.parent_app:
+                self.parent_app.update_status(f"Error saving recording: {str(e)}")
+        finally:
+            self.recording_frames = []
+

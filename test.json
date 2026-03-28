@@ -1,0 +1,140 @@
+{
+  "layout": 3,
+  "layout_rows": 3,
+  "layout_cols": 3,
+  "tiles": [
+    {
+      "label": "New Browser",
+      "url": "",
+      "native_process": "",
+      "zoom": 1.0,
+      "collapsed": false,
+      "slot": 0,
+      "span": 1,
+      "row_offset": 0,
+      "col_offset": 0,
+      "live_url": "data:text/html;charset=UTF-8,%3Chtml%3E%3Cbody style%3D%22background%3A %231a1a1a%3B color%3A %23666%3B font-family%3A Arial%3B display%3A flex%3B align-items%3A center%3B justify-content%3A center%3B height%3A 100vh%3B margin%3A 0%3B%22%3E%3Cdiv style%3D%22text-align%3A center%3B%22%3E%3Ch2%3ENO URL%3C%2Fh2%3E%3Cp%3EAdd a URL in Sources%3C%2Fp%3E%3C%2Fdiv%3E%3C%2Fbody%3E%3C%2Fhtml%3E",
+      "span_rows": 1,
+      "span_cols": 1
+    },
+    {
+      "label": "Barco Inc ",
+      "url": "native://13895612",
+      "zoom": 1.0,
+      "collapsed": false,
+      "slot": -1,
+      "span": 1,
+      "native_process": "EventMaster.exe",
+      "row_offset": 0,
+      "col_offset": 0,
+      "span_rows": 1,
+      "span_cols": 1
+    }
+  ],
+  "presets": {
+    "1": {
+      "name": "Preset 1",
+      "layout": 3,
+      "layout_rows": 3,
+      "layout_cols": 3,
+      "tiles": [
+        {
+          "label": "New Browser",
+          "url": "",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 0,
+          "span": 1,
+          "live_url": "data:text/html;charset=UTF-8,%3Chtml%3E%3Cbody style%3D%22background%3A %231a1a1a%3B color%3A %23666%3B font-family%3A Arial%3B display%3A flex%3B align-items%3A center%3B justify-content%3A center%3B height%3A 100vh%3B margin%3A 0%3B%22%3E%3Cdiv style%3D%22text-align%3A center%3B%22%3E%3Ch2%3ENO URL%3C%2Fh2%3E%3Cp%3EAdd a URL in Sources%3C%2Fp%3E%3C%2Fdiv%3E%3C%2Fbody%3E%3C%2Fhtml%3E"
+        },
+        {
+          "label": "Nieuw tabblad - Google Chrome",
+          "url": "native://73337572",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 3,
+          "span": 1,
+          "native_process": "chrome.exe"
+        }
+      ],
+      "grid_layout": [
+        {
+          "tile_index": 0,
+          "slot": 0,
+          "row_offset": 0,
+          "col_offset": 0
+        },
+        {
+          "tile_index": 1,
+          "slot": 3,
+          "row_offset": 0,
+          "col_offset": 0
+        }
+      ],
+      "web_visible": false,
+      "web_interactive": false
+    },
+    "2": {
+      "name": "Preset 2",
+      "layout": 3,
+      "layout_rows": 3,
+      "layout_cols": 3,
+      "tiles": [
+        {
+          "label": "New Browser",
+          "url": "",
+          "native_process": "",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 0,
+          "span": 1,
+          "row_offset": 0,
+          "col_offset": 0,
+          "live_url": "data:text/html;charset=UTF-8,%3Chtml%3E%3Cbody style%3D%22background%3A %231a1a1a%3B color%3A %23666%3B font-family%3A Arial%3B display%3A flex%3B align-items%3A center%3B justify-content%3A center%3B height%3A 100vh%3B margin%3A 0%3B%22%3E%3Cdiv style%3D%22text-align%3A center%3B%22%3E%3Ch2%3ENO URL%3C%2Fh2%3E%3Cp%3EAdd a URL in Sources%3C%2Fp%3E%3C%2Fdiv%3E%3C%2Fbody%3E%3C%2Fhtml%3E",
+          "span_rows": 1,
+          "span_cols": 1
+        },
+        {
+          "label": "Nieuw tabblad - Google Chrome",
+          "url": "native://73337572",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": -1,
+          "span": 1,
+          "native_process": "chrome.exe",
+          "span_rows": 1,
+          "span_cols": 1,
+          "_dirty": true
+        },
+        {
+          "label": "Barco Inc ",
+          "url": "native://13895612",
+          "zoom": 1.0,
+          "collapsed": false,
+          "slot": 4,
+          "span": 1,
+          "native_process": "EventMaster.exe"
+        }
+      ],
+      "grid_layout": [
+        {
+          "tile_index": 0,
+          "slot": 0,
+          "row_offset": 0,
+          "col_offset": 0
+        },
+        {
+          "tile_index": 2,
+          "slot": 4,
+          "row_offset": 0,
+          "col_offset": 0
+        }
+      ],
+      "web_visible": false,
+      "web_interactive": false
+    }
+  },
+  "web_auth_user": "admin",
+  "web_auth_pass": "1234"
+}

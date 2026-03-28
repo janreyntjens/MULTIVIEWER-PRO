@@ -1,0 +1,29 @@
+# Python cache/venv
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# Build outputs
+build/
+dist/
+*.spec
+_resources/
+
+# VS Code
+.vscode/
+
+# Logs/temp
+*.log
+startup_error.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Baseline generated binaries
+BASELINES/**/build/
+BASELINES/**/dist/
+BASELINES/**/__pycache__/

@@ -1,0 +1,109 @@
+name: Build Executables
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+jobs:
+  build:
+    name: Build on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Extract app version
+        id: app_version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          txt = Path('build_exe.py').read_text(encoding='utf-8')
+          m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', txt)
+          if not m:
+              raise SystemExit('Could not find APP_VERSION in build_exe.py')
+          print(f"APP_VERSION={m.group(1)}")
+          with open('version.env', 'w', encoding='utf-8') as f:
+              f.write(f"APP_VERSION={m.group(1)}\n")
+          PY
+          cat version.env >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build Windows executable
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python build_exe.py
+          test -f "dist/MultiViewer_v${APP_VERSION}.exe"
+
+      - name: Build macOS executable
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          pyinstaller \
+            --name "MultiViewer_v${APP_VERSION}_macOS" \
+            --windowed \
+            --onefile \
+            --add-data "main.py:." \
+            --add-data "services:services" \
+            --add-data "ui:ui" \
+            --add-data "utils:utils" \
+            --add-data "models:models" \
+            --hidden-import=main \
+            --hidden-import=PySide6.QtCore \
+            --hidden-import=PySide6.QtGui \
+            --hidden-import=PySide6.QtWidgets \
+            --hidden-import=PySide6.QtWebEngineWidgets \
+            --hidden-import=PySide6.QtWebEngineCore \
+            --hidden-import=flask \
+            --hidden-import=imageio \
+            --hidden-import=imageio.plugins \
+            --hidden-import=imageio.plugins.ffmpeg \
+            --hidden-import=imageio_ffmpeg \
+            --hidden-import=PIL \
+            --hidden-import=cv2 \
+            --hidden-import=numpy \
+            --collect-all=imageio \
+            --collect-all=imageio-ffmpeg \
+            --copy-metadata=imageio \
+            --copy-metadata=imageio-ffmpeg \
+            --distpath dist \
+            --workpath build \
+            --specpath . \
+            run.py
+          test -f "dist/MultiViewer_v${APP_VERSION}_macOS"
+
+      - name: Upload Windows artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MultiViewer_v${{ env.APP_VERSION }}_windows
+          path: dist/MultiViewer_v${{ env.APP_VERSION }}.exe
+          if-no-files-found: error
+
+      - name: Upload macOS artifact
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MultiViewer_v${{ env.APP_VERSION }}_macOS
+          path: dist/MultiViewer_v${{ env.APP_VERSION }}_macOS
+          if-no-files-found: error
