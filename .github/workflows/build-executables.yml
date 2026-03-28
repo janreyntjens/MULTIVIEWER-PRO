@@ -96,6 +96,15 @@ jobs:
             --specpath . \
             run.py
           test -d "dist/MultiViewer_v${APP_VERSION}_macOS.app"
+          mkdir -p dist/dmg-root
+          cp -R "dist/MultiViewer_v${APP_VERSION}_macOS.app" dist/dmg-root/
+          hdiutil create \
+            -volname "MultiViewer v${APP_VERSION}" \
+            -srcfolder dist/dmg-root \
+            -ov \
+            -format UDZO \
+            "dist/MultiViewer_v${APP_VERSION}_macOS.dmg"
+          test -f "dist/MultiViewer_v${APP_VERSION}_macOS.dmg"
           ditto -c -k --sequesterRsrc --keepParent \
             "dist/MultiViewer_v${APP_VERSION}_macOS.app" \
             "dist/MultiViewer_v${APP_VERSION}_macOS.app.zip"
@@ -124,5 +133,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MultiViewer_v${{ steps.app_version.outputs.version }}_macOS
-          path: dist/MultiViewer_v${{ steps.app_version.outputs.version }}_macOS.app.zip
+          path: |
+            dist/MultiViewer_v${{ steps.app_version.outputs.version }}_macOS.dmg
+            dist/MultiViewer_v${{ steps.app_version.outputs.version }}_macOS.app.zip
           if-no-files-found: error
