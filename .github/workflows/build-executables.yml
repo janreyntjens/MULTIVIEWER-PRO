@@ -26,34 +26,40 @@ jobs:
 
       - name: Extract app version
         id: app_version
-        shell: bash
+        shell: pwsh
         run: |
-          python - <<'PY'
-          import re
-          from pathlib import Path
+          $content = Get-Content build_exe.py -Raw
+          $match = [regex]::Match($content, 'APP_VERSION\s*=\s*"([^"]+)"')
+          if (-not $match.Success) {
+            throw "Could not find APP_VERSION in build_exe.py"
+          }
+          $version = $match.Groups[1].Value
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "APP_VERSION=$version"
 
-          txt = Path('build_exe.py').read_text(encoding='utf-8')
-          m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', txt)
-          if not m:
-              raise SystemExit('Could not find APP_VERSION in build_exe.py')
-          print(f"APP_VERSION={m.group(1)}")
-          with open('version.env', 'w', encoding='utf-8') as f:
-              f.write(f"APP_VERSION={m.group(1)}\n")
-          PY
-          cat version.env >> "$GITHUB_ENV"
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
 
-      - name: Install dependencies
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          python -m pip install -r requirements.txt
 
       - name: Build Windows executable
         if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
         run: |
           python build_exe.py
-          test -f "dist/MultiViewer_v${APP_VERSION}.exe"
+          if (-not (Test-Path "dist/MultiViewer_v$env:APP_VERSION.exe")) {
+            throw "Expected artifact not found: dist/MultiViewer_v$env:APP_VERSION.exe"
+          }
 
       - name: Build macOS executable
         if: runner.os == 'macOS'
@@ -92,18 +98,28 @@ jobs:
             run.py
           test -f "dist/MultiViewer_v${APP_VERSION}_macOS"
 
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ matrix.os }}
+          path: |
+            build/**/warn-*.txt
+            build/**/xref-*.html
+          if-no-files-found: ignore
+
       - name: Upload Windows artifact
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: MultiViewer_v${{ env.APP_VERSION }}_windows
-          path: dist/MultiViewer_v${{ env.APP_VERSION }}.exe
+          name: MultiViewer_v${{ steps.app_version.outputs.version }}_windows
+          path: dist/MultiViewer_v${{ steps.app_version.outputs.version }}.exe
           if-no-files-found: error
 
       - name: Upload macOS artifact
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: MultiViewer_v${{ env.APP_VERSION }}_macOS
-          path: dist/MultiViewer_v${{ env.APP_VERSION }}_macOS
+          name: MultiViewer_v${{ steps.app_version.outputs.version }}_macOS
+          path: dist/MultiViewer_v${{ steps.app_version.outputs.version }}_macOS
           if-no-files-found: error
