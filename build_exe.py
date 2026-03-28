@@ -23,7 +23,7 @@ def build_executable():
     build_dir = root_dir / "build"
     
     # Clean previous builds
-    print("🧹 Cleaning previous builds...")
+    print("Cleaning previous builds...")
     for d in [build_dir, dist_dir, root_dir / "Multiviewer.spec"]:
         if d.exists():
             try:
@@ -32,14 +32,14 @@ def build_executable():
                 else:
                     d.unlink()
             except PermissionError as e:
-                print(f"⚠️  Warning: Could not delete {d} (in use by another process)")
+                print(f"WARNING: Could not delete {d} (in use by another process)")
                 print(f"   Continuing anyway...")
             except Exception as e:
-                print(f"⚠️  Warning: Error deleting {d}: {e}")
+                print(f"WARNING: Error deleting {d}: {e}")
                 print(f"   Continuing anyway...")
     
     # Copy resources to a temp location
-    print("📦 Preparing resources...")
+    print("Preparing resources...")
     resources_dir = root_dir / "_resources"
     if resources_dir.exists():
         shutil.rmtree(resources_dir)
@@ -51,7 +51,7 @@ def build_executable():
     shutil.copy(root_dir / "temp.png", resources_dir / "temp.png")
     
     # Build PyInstaller command
-    print("🔨 Building executable...")
+    print("Building executable...")
     data_sep = os.pathsep
     add_data_args = [
         f"{root_dir / '_resources'}{data_sep}_resources",
@@ -107,15 +107,15 @@ def build_executable():
     result = subprocess.run(cmd, cwd=root_dir)
     
     if result.returncode == 0:
-        print("\n✅ Executable created successfully!")
+        print("\nExecutable created successfully!")
         exe_path = dist_dir / f"{APP_EXE_NAME}.exe"
         if exe_path.exists():
-            print(f"� Size: {exe_path.stat().st_size / (1024*1024):.1f} MB")
+            print(f"Size: {exe_path.stat().st_size / (1024*1024):.1f} MB")
 
             versioned_exe_path = dist_dir / VERSIONED_EXE_NAME
             shutil.move(exe_path, versioned_exe_path)
-            print(f"🏷️ Release: {APP_DISPLAY_NAME} v{APP_VERSION}")
-            print(f"📦 Location: {versioned_exe_path}")
+            print(f"Release: {APP_DISPLAY_NAME} v{APP_VERSION}")
+            print(f"Location: {versioned_exe_path}")
         
         # Cleanup temp resources
         if resources_dir.exists():
@@ -123,7 +123,7 @@ def build_executable():
         
         return True
     else:
-        print("\n❌ Build failed!")
+        print("\nBuild failed!")
         return False
 
 if __name__ == "__main__":
