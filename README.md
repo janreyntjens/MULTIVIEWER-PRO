@@ -1,5 +1,5 @@
 # Multiviewer Pro
-## Multi-Window Display Application v1.0.4
+## Multi-Window Display Application v1.0.5
 
 Application for managing multiple web pages and Windows applications in a customizable grid layout.
 
@@ -283,6 +283,13 @@ If this tool saved your job from chaos, you can support the project with a coffe
 ---
 
 ## Version History
+
+### v1.0.5
+- Preset sizing persistence (span/rows/cols saved and restored)
+- Preset source preservation (load preset does not remove existing sources)
+- Drag & drop replace behavior improvements
+- Zoom All slider added
+- Grid recording finalization fix
 
 ### v1.0.4
 - Logo support (window icon + background)

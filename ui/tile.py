@@ -1796,8 +1796,25 @@ class TileWidget(QFrame):
     
     def stop_recording(self):
         """Stop recording and save video"""
-        self.is_recording = False
         self.recording_timer.stop()
+
+        # Fallback capture: if timer did not deliver frames, grab one frame directly.
+        if not self.recording_frames:
+            try:
+                pixmap = self._capture_tile_pixmap()
+                if pixmap and not pixmap.isNull():
+                    url_str = (self.data.get("url", "") or "").strip()
+                    if not url_str.startswith("native://"):
+                        border = 2
+                        w = pixmap.width()
+                        h = pixmap.height()
+                        if w > border * 2 and h > border * 2:
+                            pixmap = pixmap.copy(border, border, w - (border * 2), h - (border * 2))
+                    self.recording_frames.append(pixmap)
+            except Exception:
+                pass
+
+        self.is_recording = False
         
         # Reset button appearance
         self.btn_record.setText("")
@@ -1808,10 +1825,6 @@ class TileWidget(QFrame):
         # Remove recording highlight
         self._restore_tile_style()
         
-        if not self.recording_frames:
-            # Try one last capture (handles cases where timer didn't fire)
-            self._capture_frame()
-
         if len(self.recording_frames) > 0:
             if self.recording_start_time is None:
                 from datetime import datetime
@@ -1837,7 +1850,8 @@ class TileWidget(QFrame):
                     h = pixmap.height()
                     if w > border * 2 and h > border * 2:
                         pixmap = pixmap.copy(border, border, w - (border * 2), h - (border * 2))
-            self.recording_frames.append(pixmap)
+            if pixmap and not pixmap.isNull():
+                self.recording_frames.append(pixmap)
 
     def _capture_tile_pixmap(self):
         """Capture tile contents, including native apps when embedded."""
@@ -1925,6 +1939,9 @@ class TileWidget(QFrame):
             # Generate filename
             timestamp = self.recording_start_time.strftime("%Y%m%d_%H%M%S")
             label = self.data.get('label', 'tile').replace(' ', '_')
+
+            # Remove invalid frames that can break encoders.
+            self.recording_frames = [p for p in self.recording_frames if p and not p.isNull()]
             
             if not self.recording_frames:
                 if self.parent_app:

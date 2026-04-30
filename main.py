@@ -1194,6 +1194,7 @@ class MultiViewerApp(QMainWindow):
                 self._log_debug(f"[GRID RECORDING] Created output dir: {self.grid_recordings_dir}")
 
             timestamp = self.grid_recording_start_time.strftime("%Y%m%d_%H%M%S")
+            self.grid_recording_frames = [p for p in self.grid_recording_frames if p and not p.isNull()]
             if not self.grid_recording_frames:
                 msg = "No grid frames recorded"
                 self._log_debug(f"[GRID RECORDING] {msg}")
@@ -3767,7 +3768,7 @@ class MultiViewerApp(QMainWindow):
         # Onderste deel: Humoristisch
         text = (
             "<h3 style='margin:0; color: #00d5ff;'>Multiviewer Pro</h3>"
-            "<p style='margin-top:0; color:#ccc;'>Version 1.0.4</p>"
+            "<p style='margin-top:0; color:#ccc;'>Version 1.0.5</p>"
             "<p>Developed by <b>Jan Reyntjens</b><br>"
             "Copyright &copy; 2026. All rights reserved.</p>"
             "<hr>"
