@@ -43,6 +43,17 @@ Application for managing multiple web pages and Windows applications in a custom
 
 Double-click Multiviewer.exe to start the application. No installation required.
 
+### Running from GitHub Source Code
+
+If you downloaded the source code (instead of the .exe), use start.bat.
+
+1. Double-click start.bat
+2. It will automatically:
+  - create .venv
+  - sync/install requirements.txt
+  - launch the app via run.py
+3. You do not need any manual .venv steps
+
 ### First Use
 
 1. Launch the application - the main window opens with a 3x3 grid
