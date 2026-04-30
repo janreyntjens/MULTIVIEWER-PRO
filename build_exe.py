@@ -96,7 +96,11 @@ def build_executable():
         "--collect-all=imageio-ffmpeg",
         "--copy-metadata=imageio",
         "--copy-metadata=imageio-ffmpeg",
+        # Avoid AVIF plugin extraction/runtime issues in onefile builds.
+        "--exclude-module=PIL.AvifImagePlugin",
+        "--exclude-module=PIL._avif",
         "--exclude-module=project_lib",
+        "--noupx",
         "-F",
         "--distpath", str(dist_dir),
         "--workpath", str(build_dir),
