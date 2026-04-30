@@ -3341,9 +3341,15 @@ class MultiViewerApp(QMainWindow):
         for i, tile in enumerate(self.cfg["tiles"]):
             slot = tile.get("slot", -1)
             if slot >= 0:  # On grid
+                span = int(tile.get("span", 1))
+                span_rows = int(tile.get("span_rows", span))
+                span_cols = int(tile.get("span_cols", span))
                 grid_layout.append({
                     "tile_index": i,
                     "slot": slot,
+                    "span": span,
+                    "span_rows": span_rows,
+                    "span_cols": span_cols,
                     "row_offset": tile.get("row_offset", 0),
                     "col_offset": tile.get("col_offset", 0)
                 })
@@ -3468,17 +3474,34 @@ class MultiViewerApp(QMainWindow):
         # Step 2: Restore grid positions by tile INDEX (from grid_layout if available)
         grid_layout = data.get("grid_layout", [])
         if grid_layout:
+            preset_tiles = data.get("tiles", [])
             # New format: use tile indices
             for layout_entry in grid_layout:
                 tile_index = layout_entry.get("tile_index")
                 if tile_index is not None and 0 <= tile_index < len(self.cfg["tiles"]):
                     tile = self.cfg["tiles"][tile_index]
                     tile["slot"] = layout_entry.get("slot", -1)
+                    # Restore tile sizing from preset layout (or preset tile snapshot for older entries)
+                    entry_span = layout_entry.get("span")
+                    entry_span_rows = layout_entry.get("span_rows")
+                    entry_span_cols = layout_entry.get("span_cols")
+                    if tile_index < len(preset_tiles):
+                        preset_tile = preset_tiles[tile_index]
+                        fallback_span = int(preset_tile.get("span", tile.get("span", 1)))
+                        fallback_span_rows = int(preset_tile.get("span_rows", fallback_span))
+                        fallback_span_cols = int(preset_tile.get("span_cols", fallback_span))
+                    else:
+                        fallback_span = int(tile.get("span", 1))
+                        fallback_span_rows = int(tile.get("span_rows", fallback_span))
+                        fallback_span_cols = int(tile.get("span_cols", fallback_span))
+
+                    tile["span"] = int(entry_span) if entry_span is not None else fallback_span
+                    tile["span_rows"] = int(entry_span_rows) if entry_span_rows is not None else fallback_span_rows
+                    tile["span_cols"] = int(entry_span_cols) if entry_span_cols is not None else fallback_span_cols
                     tile["row_offset"] = layout_entry.get("row_offset", 0)
                     tile["col_offset"] = layout_entry.get("col_offset", 0)
                     
                     # Restore live_url if it existed in the preset tile
-                    preset_tiles = data.get("tiles", [])
                     if tile_index < len(preset_tiles):
                         if "live_url" in preset_tiles[tile_index]:
                             tile["live_url"] = preset_tiles[tile_index]["live_url"]
@@ -3499,6 +3522,10 @@ class MultiViewerApp(QMainWindow):
                         # Match by URL and check if not already assigned
                         if current_url and current_url == preset_url and current_slot < 0:
                             current_tile["slot"] = preset_slot
+                            preset_span = int(preset_tile.get("span", current_tile.get("span", 1)))
+                            current_tile["span"] = preset_span
+                            current_tile["span_rows"] = int(preset_tile.get("span_rows", preset_span))
+                            current_tile["span_cols"] = int(preset_tile.get("span_cols", preset_span))
                             current_tile["row_offset"] = preset_tile.get("row_offset", 0)
                             current_tile["col_offset"] = preset_tile.get("col_offset", 0)
                             if "live_url" in preset_tile:
