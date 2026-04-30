@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 APP_DISPLAY_NAME = "Multiviewer Pro"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 APP_EXE_NAME = "Multiviewer"
 VERSIONED_EXE_NAME = f"MultiViewer_v{APP_VERSION}.exe"
 
