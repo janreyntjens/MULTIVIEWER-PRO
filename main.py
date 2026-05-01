@@ -977,6 +977,8 @@ class MultiViewerApp(QMainWindow):
     def add_default_grid_tile(self):
         """Voegt een default browser tile toe die direct op de grid staat.
         Dit voorkomt first-time glitches bij het plaatsen van de eerste tile."""
+        if self.cfg.get('tiles'):  # Guard: only add if still empty
+            return
         self.cfg['tiles'].append({ 
             "label": "New Browser", 
             "url": "", 
@@ -987,20 +989,7 @@ class MultiViewerApp(QMainWindow):
             "span": 1 
         })
         
-        # Create tile widget
-        idx = len(self.tile_instances)
-        data = self.cfg['tiles'][idx]
-        from ui.tile import TileWidget
-        w = TileWidget(idx, data, self)
-        self.tile_instances.append(w)
-        
-        # Add editor widget
-        tile_data = self.cfg['tiles'][idx]
-        editor = TileEditorWidget(idx, tile_data, self)
-        self.editor_layout.insertWidget(idx, editor)
-        self.editor_widgets.append(editor)
-        
-        # Refresh grid to show the tile
+        self.sync_tile_instances()
         self.load_grid()
         self.mark_dirty()
         # Don't save on startup - just mark as dirty
@@ -1930,7 +1919,7 @@ class MultiViewerApp(QMainWindow):
     def closeEvent(self, event):
         # 1. Loop door alle tegels en geef vensters terug aan Windows
         for tile in self.tile_instances:
-            if tile.embedded_hwnd:
+            if getattr(tile, 'embedded_hwnd', None):
                 tile.release_window()
         
         # 2. Shutdown NativeWindowManager
@@ -3430,7 +3419,6 @@ class MultiViewerApp(QMainWindow):
         self.inline_editor.setStyleSheet("background: #000; color: #fff; border: 1px solid #b56b00; padding: 4px;")
         self.inline_editor.setFixedHeight(35)
         self.inline_editor.returnPressed.connect(lambda: self.finish_inline_rename(slot_index))
-        self.inline_editor.editingFinished.connect(lambda: self.finish_inline_rename(slot_index))
         self.preset_grid_layout.replaceWidget(btn, self.inline_editor)
         btn.hide()
         self.inline_editor.show()
