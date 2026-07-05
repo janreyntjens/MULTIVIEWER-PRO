@@ -573,8 +573,6 @@ class TileWidget(QFrame):
         self.recording_ffmpeg_proc = None
         self.recording_width = 0
         self.recording_height = 0
-        self.recording_ffmpeg_log = ""
-        self.recording_ffmpeg_log_handle = None
         self._web_retry_urls = []
         self._web_retry_attempted = set()
         self._auth_cache = {}
@@ -1951,26 +1949,29 @@ class TileWidget(QFrame):
             self.is_recording = False
             return
 
+        # Show recording state immediately, before ffmpeg setup, to avoid lag in exe mode.
+        self.is_recording = True
+        self._restore_tile_style()
+        self.btn_record.setText("")
+        self.btn_record.setIcon(self._create_record_icon_recording())
+        self.btn_record.setStyleSheet("background-color: #3a0000; border: 1px solid #660000;")
+        self.btn_record.setToolTip("Stop Recording")
+        QApplication.processEvents()
+
         if not self._start_ffmpeg_recording(first_pixmap.width(), first_pixmap.height(), ffmpeg_path):
             if self.parent_app:
                 self.parent_app.update_status("Recording start failed: ffmpeg pipe init failed")
             self.is_recording = False
+            self.btn_record.setText("")
+            self.btn_record.setIcon(self._create_record_icon())
+            self.btn_record.setStyleSheet("QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px; } QPushButton:hover { background-color: #3a3a3a; }")
+            self.btn_record.setToolTip("Start Recording")
+            self._restore_tile_style()
             return
 
         # Write first frame right away to avoid empty/corrupt outputs.
         self._write_tile_frame(first_pixmap)
 
-        self.is_recording = True
-
-        # Highlight tile while recording
-        self._restore_tile_style()
-        
-        # Update button to show recording state (red circle icon with red background)
-        self.btn_record.setText("")
-        self.btn_record.setIcon(self._create_record_icon_recording())
-        self.btn_record.setStyleSheet("background-color: #3a0000; border: 1px solid #660000;")
-        self.btn_record.setToolTip("Stop Recording")
-        
         # Start capturing frames
         self.recording_timer.start()
         QTimer.singleShot(0, self._capture_frame)
@@ -2004,13 +2005,6 @@ class TileWidget(QFrame):
             finally:
                 self.recording_ffmpeg_proc = None
 
-            if self.recording_ffmpeg_log_handle:
-                try:
-                    self.recording_ffmpeg_log_handle.close()
-                except Exception:
-                    pass
-                self.recording_ffmpeg_log_handle = None
-
             if ret_code not in (0, None) and self.parent_app:
                 self.parent_app.update_status(f"Recording failed (ffmpeg code {ret_code})")
 
@@ -2020,16 +2014,7 @@ class TileWidget(QFrame):
                 self.parent_app.set_last_capture(self.recording_filepath, "Recording")
         else:
             if self.parent_app:
-                detail = ""
-                if self.recording_ffmpeg_log and os.path.exists(self.recording_ffmpeg_log):
-                    try:
-                        with open(self.recording_ffmpeg_log, "r", encoding="utf-8", errors="ignore") as f:
-                            lines = f.readlines()
-                        detail = lines[-1].strip() if lines else ""
-                    except Exception:
-                        detail = ""
-                suffix = f" ({detail})" if detail else ""
-                self.parent_app.update_status(f"Recording stopped (no frames captured){suffix}")
+                self.parent_app.update_status("Recording stopped (no frames captured)")
         
         if self.parent_app:
             self.parent_app.update_status("Recording stopped")
@@ -2080,7 +2065,6 @@ class TileWidget(QFrame):
     def _start_ffmpeg_recording(self, width, height, ffmpeg_path):
         self.recording_width = int(width)
         self.recording_height = int(height)
-        self.recording_ffmpeg_log = self.recording_filepath + ".ffmpeg.log"
         cmd = [
             ffmpeg_path,
             "-y",
@@ -2095,22 +2079,15 @@ class TileWidget(QFrame):
             self.recording_filepath,
         ]
         try:
-            self.recording_ffmpeg_log_handle = open(self.recording_ffmpeg_log, "w", encoding="utf-8", errors="ignore")
             self.recording_ffmpeg_proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
-                stderr=self.recording_ffmpeg_log_handle,
+                stderr=subprocess.DEVNULL,
             )
             return self.recording_ffmpeg_proc.stdin is not None
         except Exception:
             self.recording_ffmpeg_proc = None
-            if self.recording_ffmpeg_log_handle:
-                try:
-                    self.recording_ffmpeg_log_handle.close()
-                except Exception:
-                    pass
-                self.recording_ffmpeg_log_handle = None
             return False
 
     def _fit_pixmap_for_recording(self, pixmap):

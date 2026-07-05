@@ -946,8 +946,6 @@ class MultiViewerApp(QMainWindow):
         self.grid_recording_proc = None
         self.grid_recording_width = 0
         self.grid_recording_height = 0
-        self.grid_recording_ffmpeg_log = ""
-        self.grid_recording_ffmpeg_log_handle = None
         
         self.tile_instances = [] 
         self.editor_widgets = [] 
@@ -1120,22 +1118,28 @@ class MultiViewerApp(QMainWindow):
             self.update_status("Grid recording start failed: ffmpeg not found")
             return
 
-        if not self._start_grid_ffmpeg(first_pixmap.width(), first_pixmap.height(), ffmpeg_path):
-            self.is_grid_recording = False
-            self.update_status("Grid recording start failed: ffmpeg pipe init failed")
-            return
-
-        # Write the first frame immediately so output is never header-only.
-        self._write_grid_frame(first_pixmap)
-
+        # Show recording state immediately, before ffmpeg setup, to avoid UI lag in exe mode.
         self.btn_grid_record.setText("Stop")
         self.btn_grid_record.setStyleSheet(
             "QPushButton { border: 1px solid #660000; border-radius: 2px; background-color: #3a0000; padding: 2px 8px; } "
             "QPushButton:hover { background-color: #4a0000; }"
         )
-
-        # Red highlight while recording
         self._set_grid_highlight("#ff3b3b", 3)
+        QApplication.processEvents()
+
+        if not self._start_grid_ffmpeg(first_pixmap.width(), first_pixmap.height(), ffmpeg_path):
+            self.is_grid_recording = False
+            self.btn_grid_record.setText("Record")
+            self.btn_grid_record.setStyleSheet(
+                "QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px 8px; } "
+                "QPushButton:hover { background-color: #3a3a3a; }"
+            )
+            self._restore_grid_highlight()
+            self.update_status("Grid recording start failed: ffmpeg pipe init failed")
+            return
+
+        # Write the first frame immediately so output is never header-only.
+        self._write_grid_frame(first_pixmap)
 
         self.grid_recording_timer.start()
         QTimer.singleShot(0, self._capture_grid_frame)
@@ -1167,7 +1171,6 @@ class MultiViewerApp(QMainWindow):
     def _start_grid_ffmpeg(self, width, height, ffmpeg_path):
         self.grid_recording_width = int(width)
         self.grid_recording_height = int(height)
-        self.grid_recording_ffmpeg_log = self.grid_recording_filepath + ".ffmpeg.log"
         cmd = [
             ffmpeg_path,
             "-y",
@@ -1182,23 +1185,16 @@ class MultiViewerApp(QMainWindow):
             self.grid_recording_filepath,
         ]
         try:
-            self.grid_recording_ffmpeg_log_handle = open(self.grid_recording_ffmpeg_log, "w", encoding="utf-8", errors="ignore")
             self.grid_recording_proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
-                stderr=self.grid_recording_ffmpeg_log_handle,
+                stderr=subprocess.DEVNULL,
             )
             return self.grid_recording_proc.stdin is not None
         except Exception as e:
             print(f"[GRID RECORDING] ffmpeg start failed: {e}")
             self.grid_recording_proc = None
-            if self.grid_recording_ffmpeg_log_handle:
-                try:
-                    self.grid_recording_ffmpeg_log_handle.close()
-                except Exception:
-                    pass
-                self.grid_recording_ffmpeg_log_handle = None
             return False
 
     def _fit_pixmap_for_recording(self, pixmap):
@@ -1256,13 +1252,6 @@ class MultiViewerApp(QMainWindow):
                 pass
             finally:
                 self.grid_recording_proc = None
-
-            if self.grid_recording_ffmpeg_log_handle:
-                try:
-                    self.grid_recording_ffmpeg_log_handle.close()
-                except Exception:
-                    pass
-                self.grid_recording_ffmpeg_log_handle = None
 
             if ret_code not in (0, None):
                 self.update_status(f"Grid recording failed (ffmpeg code {ret_code})")
@@ -1358,16 +1347,7 @@ class MultiViewerApp(QMainWindow):
                 self.update_status(f"Grid MP4 saved: {filepath}")
                 self.set_last_capture(filepath, "Recording")
             else:
-                detail = ""
-                if self.grid_recording_ffmpeg_log and os.path.exists(self.grid_recording_ffmpeg_log):
-                    try:
-                        with open(self.grid_recording_ffmpeg_log, "r", encoding="utf-8", errors="ignore") as f:
-                            lines = f.readlines()
-                        detail = lines[-1].strip() if lines else ""
-                    except Exception:
-                        detail = ""
-                suffix = f" ({detail})" if detail else ""
-                self.update_status(f"Grid recording save failed: empty output{suffix}")
+                self.update_status("Grid recording save failed: empty output")
 
         except Exception as e:
             msg = f"[GRID RECORDING] Fatal error: {type(e).__name__}: {str(e)}"
