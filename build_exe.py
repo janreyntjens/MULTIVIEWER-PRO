@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 APP_DISPLAY_NAME = "Multiviewer Pro"
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.0.6"
 APP_EXE_NAME = "Multiviewer"
 VERSIONED_EXE_NAME = f"MultiViewer_v{APP_VERSION}.exe"
 
@@ -49,6 +49,18 @@ def build_executable():
     shutil.copy(root_dir / "logo.ico", resources_dir / "logo.ico")
     shutil.copy(root_dir / "bglogo.png", resources_dir / "bglogo.png")
     shutil.copy(root_dir / "temp.png", resources_dir / "temp.png")
+
+    # Bundle ffmpeg binary so end users don't need local installs.
+    try:
+        import imageio_ffmpeg
+        ffmpeg_src = Path(imageio_ffmpeg.get_ffmpeg_exe())
+        if ffmpeg_src.exists():
+            shutil.copy(ffmpeg_src, resources_dir / "ffmpeg.exe")
+            print(f"Bundled ffmpeg: {ffmpeg_src}")
+        else:
+            print("WARNING: imageio-ffmpeg binary path does not exist")
+    except Exception as e:
+        print(f"WARNING: Could not bundle ffmpeg binary: {e}")
     
     # Build PyInstaller command
     print("Building executable...")

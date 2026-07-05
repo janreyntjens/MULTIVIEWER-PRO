@@ -1,14 +1,17 @@
 from PySide6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
-    QStackedWidget, QApplication, QScrollArea
+    QStackedWidget, QApplication, QScrollArea, QInputDialog, QLineEdit
 )
 from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QMimeData, QUrl, QSize
 from PySide6.QtGui import QPainter, QColor, QPen, QPixmap, QDrag, QIcon
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWebEngineCore import QWebEnginePage
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 
 import os
+import re
 import ctypes
+import subprocess
+import shutil
 from ctypes import byref, c_int, wintypes
 from utils.helpers import resource_path, embed_external_window, release_external_window
 from ui.widgets import ElidedLabel
@@ -564,6 +567,17 @@ class TileWidget(QFrame):
         self.recording_timer.timeout.connect(self._capture_frame)
         self.recording_frames = []
         self.recording_start_time = None
+        self.recording_writer = None
+        self.recording_filepath = ""
+        self.recording_frame_count = 0
+        self.recording_ffmpeg_proc = None
+        self.recording_width = 0
+        self.recording_height = 0
+        self.recording_ffmpeg_log = ""
+        self.recording_ffmpeg_log_handle = None
+        self._web_retry_urls = []
+        self._web_retry_attempted = set()
+        self._auth_cache = {}
         
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(0,0,0,0)
@@ -657,6 +671,13 @@ class TileWidget(QFrame):
         self.page.profile().setHttpAcceptLanguage("en-US,en;q=0.9")
         
         settings = self.webview.settings()
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.AllowRunningInsecureContent, True)
+        self.webview.loadFinished.connect(self._on_webview_load_finished)
+        self.page.authenticationRequired.connect(self._on_authentication_required)
         
         # Page 1: Native (in scroll area for scrollbars)
         self.native_container = QWidget()
@@ -699,6 +720,133 @@ class TileWidget(QFrame):
         
         # Load content when tile is first created
         self.load_content()
+
+    def _normalize_web_url(self, raw_url: str) -> str:
+        """Normalize user-entered web URL and prefer http for LAN/IP targets."""
+        url = (raw_url or "").strip()
+        if not url:
+            return ""
+
+        if url.startswith("native://"):
+            return url
+
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url):
+            return url
+
+        host_port = url.split('/', 1)[0]
+        host = host_port.split(':', 1)[0].strip().lower()
+        is_ipv4 = bool(re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", host))
+        is_local = host in {"localhost", "127.0.0.1", "::1"}
+
+        default_scheme = "http" if (is_ipv4 or is_local) else "https"
+        return f"{default_scheme}://{url}"
+
+    def _build_retry_urls(self, normalized_url: str, original_input: str) -> list[str]:
+        """Build a short retry list for fragile/legacy endpoints."""
+        retries = []
+
+        if normalized_url.startswith("https://"):
+            retries.append("http://" + normalized_url[len("https://"):])
+
+        candidate = normalized_url
+        if re.match(r"^https?://[^/]+$", candidate):
+            retries.append(candidate + "/")
+
+        # If user typed explicit input, try it as entered too (after basic normalize)
+        if original_input:
+            retries.append(self._normalize_web_url(original_input))
+
+        seen = {normalized_url}
+        unique = []
+        for item in retries:
+            if item and item not in seen:
+                seen.add(item)
+                unique.append(item)
+        return unique
+
+    def _load_url_with_retries(self, raw_url: str):
+        normalized = self._normalize_web_url(raw_url)
+        self._web_retry_attempted = set()
+        self._web_retry_urls = self._build_retry_urls(normalized, raw_url)
+        self.webview.load(QUrl.fromUserInput(normalized))
+
+    def _on_authentication_required(self, request_url, authenticator):
+        """Handle HTTP Basic/Digest auth challenges for protected device pages."""
+        host_key = f"{request_url.scheme()}://{request_url.host()}:{request_url.port() if request_url.port() > 0 else ''}"
+
+        cached = self._auth_cache.get(host_key)
+        if cached and cached.get('user'):
+            authenticator.setUser(cached.get('user', ''))
+            authenticator.setPassword(cached.get('password', ''))
+            return
+
+        current = QUrl.fromUserInput((self.data.get('live_url', '') or self.data.get('url', '') or '').strip())
+        url_user = current.userName() if current.isValid() else ""
+        url_pass = current.password() if current.isValid() else ""
+        data_user = (self.data.get('auth_user', '') or '').strip()
+        data_pass = self.data.get('auth_pass', '') or ""
+
+        default_user = data_user or url_user
+        default_pass = data_pass or url_pass
+
+        if not default_user:
+            user, ok = QInputDialog.getText(
+                self,
+                "Login Required",
+                f"Gebruikersnaam voor {request_url.host()}:{request_url.port() if request_url.port() > 0 else 80}",
+                QLineEdit.EchoMode.Normal,
+                ""
+            )
+            if not ok or not user.strip():
+                return
+            default_user = user.strip()
+
+        if not default_pass:
+            password, ok = QInputDialog.getText(
+                self,
+                "Login Required",
+                f"Wachtwoord voor {default_user}@{request_url.host()}",
+                QLineEdit.EchoMode.Password,
+                ""
+            )
+            if not ok:
+                return
+            default_pass = password
+
+        authenticator.setUser(default_user)
+        authenticator.setPassword(default_pass)
+        self._auth_cache[host_key] = {'user': default_user, 'password': default_pass}
+        self.data['auth_user'] = default_user
+        self.data['auth_pass'] = default_pass
+
+    def _on_webview_load_finished(self, ok: bool):
+        if ok:
+            self._web_retry_attempted = set()
+            self._web_retry_urls = []
+            return
+
+        attempted_url = self.webview.url().toString()
+        if not attempted_url:
+            return
+
+        self._web_retry_attempted.add(attempted_url)
+        while self._web_retry_urls:
+            retry_url = self._web_retry_urls.pop(0)
+            if retry_url in self._web_retry_attempted:
+                continue
+            self._web_retry_attempted.add(retry_url)
+            self.webview.load(QUrl.fromUserInput(retry_url))
+            return
+
+        self.webview.setHtml(
+            '<html><body style="background:#1a1a1a;color:#ddd;font-family:Arial;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">'
+            '<div style="max-width:700px;text-align:center;line-height:1.5">'
+            '<h2 style="margin:0 0 10px 0;color:#ffb347;">Load failed</h2>'
+            f'<p style="margin:0 0 8px 0;word-break:break-all;">{attempted_url}</p>'
+            '<p style="margin:0;color:#9aa;">Tip: test exact met http://IP:PORT/ en druk Enter in Sources.</p>'
+            '</div></body></html>',
+            QUrl()
+        )
 
     def handle_header_press(self, event):
         """Handle header mouse press - start drag and highlight source"""
@@ -904,15 +1052,13 @@ class TileWidget(QFrame):
             if hasattr(self, 'webview'):
                 self.webview.show()
             
-            # Ensure protocol
-            if not url.startswith('http://') and not url.startswith('https://') and not url.startswith('file://'):
-                url = 'https://' + url
+            url = self._normalize_web_url(url)
             
             try:
                 zoom = self.data.get('zoom', 1.0)
                 if hasattr(self, 'webview'):
                     self.webview.setZoomFactor(float(zoom))
-                    self.webview.load(QUrl(url))
+                    self._load_url_with_retries(url)
             except Exception as e:
                 print(f"Error loading URL {url}: {e}")
         
@@ -1430,7 +1576,7 @@ class TileWidget(QFrame):
                 self.show_detached_state()
             return
 
-        webbrowser.open(url)
+        webbrowser.open(self._normalize_web_url(url))
 
     def handle_reload(self):
         # Prefer live_url when available (matches webserver behavior)
@@ -1774,9 +1920,47 @@ class TileWidget(QFrame):
         self.recordings_dir = os.path.join(videos_folder, "Multiviewer Recordings")
         os.makedirs(self.recordings_dir, exist_ok=True)
         
-        self.is_recording = True
         self.recording_frames = []
         self.recording_start_time = datetime.now()
+        self.recording_frame_count = 0
+
+        label = self.data.get('label', 'tile').replace(' ', '_')
+        timestamp = self.recording_start_time.strftime("%Y%m%d_%H%M%S")
+        self.recording_filepath = os.path.join(self.recordings_dir, f"{label}_{timestamp}.mp4")
+
+        first_pixmap = self._capture_tile_pixmap()
+        if not first_pixmap or first_pixmap.isNull():
+            self.is_recording = False
+            if self.parent_app:
+                self.parent_app.update_status("Recording start failed: no capture source")
+            return
+
+        url_str = (self.data.get("url", "") or "").strip()
+        if not url_str.startswith("native://"):
+            border = 2
+            w = first_pixmap.width()
+            h = first_pixmap.height()
+            if w > border * 2 and h > border * 2:
+                first_pixmap = first_pixmap.copy(border, border, w - (border * 2), h - (border * 2))
+        first_pixmap = self._fit_pixmap_for_recording(first_pixmap)
+
+        ffmpeg_path = self._resolve_ffmpeg_path()
+        if not ffmpeg_path:
+            if self.parent_app:
+                self.parent_app.update_status("Recording start failed: ffmpeg not found")
+            self.is_recording = False
+            return
+
+        if not self._start_ffmpeg_recording(first_pixmap.width(), first_pixmap.height(), ffmpeg_path):
+            if self.parent_app:
+                self.parent_app.update_status("Recording start failed: ffmpeg pipe init failed")
+            self.is_recording = False
+            return
+
+        # Write first frame right away to avoid empty/corrupt outputs.
+        self._write_tile_frame(first_pixmap)
+
+        self.is_recording = True
 
         # Highlight tile while recording
         self._restore_tile_style()
@@ -1798,22 +1982,6 @@ class TileWidget(QFrame):
         """Stop recording and save video"""
         self.recording_timer.stop()
 
-        # Fallback capture: if timer did not deliver frames, grab one frame directly.
-        if not self.recording_frames:
-            try:
-                pixmap = self._capture_tile_pixmap()
-                if pixmap and not pixmap.isNull():
-                    url_str = (self.data.get("url", "") or "").strip()
-                    if not url_str.startswith("native://"):
-                        border = 2
-                        w = pixmap.width()
-                        h = pixmap.height()
-                        if w > border * 2 and h > border * 2:
-                            pixmap = pixmap.copy(border, border, w - (border * 2), h - (border * 2))
-                    self.recording_frames.append(pixmap)
-            except Exception:
-                pass
-
         self.is_recording = False
         
         # Reset button appearance
@@ -1824,15 +1992,44 @@ class TileWidget(QFrame):
 
         # Remove recording highlight
         self._restore_tile_style()
-        
-        if len(self.recording_frames) > 0:
-            if self.recording_start_time is None:
-                from datetime import datetime
-                self.recording_start_time = datetime.now()
-            self._save_recording()
+
+        if self.recording_ffmpeg_proc is not None:
+            ret_code = None
+            try:
+                if self.recording_ffmpeg_proc.stdin:
+                    self.recording_ffmpeg_proc.stdin.close()
+                ret_code = self.recording_ffmpeg_proc.wait(timeout=8)
+            except Exception:
+                pass
+            finally:
+                self.recording_ffmpeg_proc = None
+
+            if self.recording_ffmpeg_log_handle:
+                try:
+                    self.recording_ffmpeg_log_handle.close()
+                except Exception:
+                    pass
+                self.recording_ffmpeg_log_handle = None
+
+            if ret_code not in (0, None) and self.parent_app:
+                self.parent_app.update_status(f"Recording failed (ffmpeg code {ret_code})")
+
+        if self.recording_frame_count > 0:
+            if self.parent_app:
+                self.parent_app.update_status(f"Recording saved: {self.recording_filepath}")
+                self.parent_app.set_last_capture(self.recording_filepath, "Recording")
         else:
             if self.parent_app:
-                self.parent_app.update_status("Recording stopped (no frames captured)")
+                detail = ""
+                if self.recording_ffmpeg_log and os.path.exists(self.recording_ffmpeg_log):
+                    try:
+                        with open(self.recording_ffmpeg_log, "r", encoding="utf-8", errors="ignore") as f:
+                            lines = f.readlines()
+                        detail = lines[-1].strip() if lines else ""
+                    except Exception:
+                        detail = ""
+                suffix = f" ({detail})" if detail else ""
+                self.parent_app.update_status(f"Recording stopped (no frames captured){suffix}")
         
         if self.parent_app:
             self.parent_app.update_status("Recording stopped")
@@ -1851,7 +2048,124 @@ class TileWidget(QFrame):
                     if w > border * 2 and h > border * 2:
                         pixmap = pixmap.copy(border, border, w - (border * 2), h - (border * 2))
             if pixmap and not pixmap.isNull():
-                self.recording_frames.append(pixmap)
+                if self.recording_ffmpeg_proc and self.recording_ffmpeg_proc.stdin:
+                    try:
+                        self._write_tile_frame(pixmap)
+                    except Exception:
+                        pass
+
+    def _resolve_ffmpeg_path(self):
+        candidates = [
+            shutil.which("ffmpeg"),
+            resource_path("ffmpeg.exe"),
+            resource_path("_resources/ffmpeg.exe"),
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "_resources", "ffmpeg.exe"),
+        ]
+
+        for path in candidates:
+            abs_path = os.path.abspath(path) if path else None
+            if abs_path and os.path.isfile(abs_path):
+                return abs_path
+
+        try:
+            import imageio_ffmpeg
+            path = imageio_ffmpeg.get_ffmpeg_exe()
+            if path and os.path.isfile(path):
+                return path
+        except Exception:
+            pass
+
+        return None
+
+    def _start_ffmpeg_recording(self, width, height, ffmpeg_path):
+        self.recording_width = int(width)
+        self.recording_height = int(height)
+        self.recording_ffmpeg_log = self.recording_filepath + ".ffmpeg.log"
+        cmd = [
+            ffmpeg_path,
+            "-y",
+            "-f", "rawvideo",
+            "-pix_fmt", "rgb24",
+            "-s", f"{width}x{height}",
+            "-r", "30",
+            "-i", "-",
+            "-an",
+            "-c:v", "mpeg4",
+            "-pix_fmt", "yuv420p",
+            self.recording_filepath,
+        ]
+        try:
+            self.recording_ffmpeg_log_handle = open(self.recording_ffmpeg_log, "w", encoding="utf-8", errors="ignore")
+            self.recording_ffmpeg_proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=self.recording_ffmpeg_log_handle,
+            )
+            return self.recording_ffmpeg_proc.stdin is not None
+        except Exception:
+            self.recording_ffmpeg_proc = None
+            if self.recording_ffmpeg_log_handle:
+                try:
+                    self.recording_ffmpeg_log_handle.close()
+                except Exception:
+                    pass
+                self.recording_ffmpeg_log_handle = None
+            return False
+
+    def _fit_pixmap_for_recording(self, pixmap):
+        if not pixmap or pixmap.isNull():
+            return pixmap
+
+        target_w = self.recording_width or pixmap.width()
+        target_h = self.recording_height or pixmap.height()
+        target_w = max(2, target_w - (target_w % 2))
+        target_h = max(2, target_h - (target_h % 2))
+
+        if self.recording_width == 0 or self.recording_height == 0:
+            self.recording_width = target_w
+            self.recording_height = target_h
+
+        if pixmap.width() != target_w or pixmap.height() != target_h:
+            pixmap = pixmap.scaled(target_w, target_h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+        return pixmap
+
+    def _write_tile_frame(self, pixmap):
+        if not (self.recording_ffmpeg_proc and self.recording_ffmpeg_proc.stdin):
+            return
+        if not pixmap or pixmap.isNull():
+            return
+
+        fitted = self._fit_pixmap_for_recording(pixmap)
+        frame_bytes = self._pixmap_to_rgb_bytes(fitted)
+        self.recording_ffmpeg_proc.stdin.write(frame_bytes)
+        self.recording_frame_count += 1
+
+    def _pixmap_to_rgb_bytes(self, pixmap):
+        qimg = pixmap.toImage()
+        image = qimg.convertToFormat(qimg.Format.Format_RGB888)
+        width = image.width()
+        height = image.height()
+        bytes_per_line = image.bytesPerLine()
+
+        ptr = image.constBits()
+        if hasattr(ptr, 'setsize'):
+            ptr.setsize(bytes_per_line * height)
+            raw = bytes(ptr)
+        else:
+            raw = ptr.tobytes()
+
+        if bytes_per_line == width * 3:
+            return raw
+
+        row_size = width * 3
+        packed = bytearray(row_size * height)
+        for y in range(height):
+            src_start = y * bytes_per_line
+            src_end = src_start + row_size
+            dst_start = y * row_size
+            packed[dst_start:dst_start + row_size] = raw[src_start:src_end]
+        return bytes(packed)
 
     def _capture_tile_pixmap(self):
         """Capture tile contents, including native apps when embedded."""
