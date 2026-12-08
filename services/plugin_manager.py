@@ -246,9 +246,24 @@ class PluginManager(QObject):
             if exe and (cwd / exe).exists():
                 return [str(cwd / exe)], cwd
             elif script and (cwd / script).exists():
-                return [sys.executable, str(cwd / script)], cwd
+                return [self._resolve_python(cwd), str(cwd / script)], cwd
 
         return None, None
+
+    def _resolve_python(self, plugin_dir: Path) -> str:
+        """
+        Zoek de juiste Python-interpreter voor een plugin.
+        Gebruikt de plugin's eigen .venv als die bestaat, anders de huidige Python.
+        """
+        candidates = [
+            plugin_dir / ".venv" / "Scripts" / "python.exe",  # Windows
+            plugin_dir / ".venv" / "bin" / "python",           # Unix
+        ]
+        for candidate in candidates:
+            if candidate.exists():
+                print(f"[PluginManager] Gebruik plugin .venv: {candidate}")
+                return str(candidate)
+        return sys.executable
 
     def _is_port_open(self, port: int, host: str = "127.0.0.1") -> bool:
         """Controleer of een TCP-port bereikbaar is."""
