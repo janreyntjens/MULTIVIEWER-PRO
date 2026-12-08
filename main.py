@@ -6,6 +6,8 @@ import socket
 import re
 import urllib.request
 import ctypes
+import subprocess
+import shutil
 from ctypes import byref, c_int, wintypes
 from flask import Flask, jsonify, Response, send_file, request
 from functools import wraps
@@ -35,7 +37,10 @@ try:
     from ui.tile import TileWidget, EmptyGridSlot, GridOverlay
     from ui.scanner_ui import ScannerTab
     from ui.app_ui import AppTab
+    from ui.plugin_tab import PluginTab
     from services.scanner import NetworkScannerWorker
+    from services.plugin_manager import PluginManager
+    from services.stream_manager import StreamManager
     HAS_WINDOW_MANAGER = True
 except ImportError as e:
     print(f"DEBUG: First import failed: {e}")
@@ -899,6 +904,23 @@ class MultiViewerApp(QMainWindow):
             self.window_manager.embed_failed.connect(self.on_embed_failed)
             self.window_manager.start()
             logging.info("NativeWindowManager started")
+
+        # Initialize PluginManager
+        self.plugin_manager = PluginManager()
+
+        # Initialize StreamManager (RTSP -> MJPEG proxies)
+        # Zoek gebundelde ffmpeg (controleer of het bestand ook echt bestaat)
+        import shutil as _shutil
+        def _find_ffmpeg():
+            for candidate in [
+                _shutil.which("ffmpeg"),
+                resource_path("ffmpeg.exe"),
+                resource_path("_resources/ffmpeg.exe"),
+            ]:
+                if candidate and os.path.exists(candidate):
+                    return candidate
+            return "ffmpeg"
+        self.stream_manager = StreamManager(ffmpeg_path=_find_ffmpeg())
         
         self.navigation_context = 'grid'
         self.preset_action_mode = None 
@@ -939,6 +961,11 @@ class MultiViewerApp(QMainWindow):
         self.grid_recording_timer.timeout.connect(self._capture_grid_frame)
         self.grid_recording_frames = []
         self.grid_recording_start_time = None
+        self.grid_recording_frame_count = 0
+        self.grid_recording_filepath = ""
+        self.grid_recording_proc = None
+        self.grid_recording_width = 0
+        self.grid_recording_height = 0
         
         self.tile_instances = [] 
         self.editor_widgets = [] 
@@ -1086,19 +1113,137 @@ class MultiViewerApp(QMainWindow):
         self.is_grid_recording = True
         self.grid_recording_frames = []
         self.grid_recording_start_time = datetime.now()
+        self.grid_recording_frame_count = 0
+        self.grid_recording_filepath = os.path.join(
+            self.grid_recordings_dir,
+            f"GRID_{self.grid_recording_start_time.strftime('%Y%m%d_%H%M%S')}.mp4"
+        )
 
+        first_pixmap = self._capture_grid_pixmap()
+        if not first_pixmap or first_pixmap.isNull():
+            self.is_grid_recording = False
+            self.update_status("Grid recording start failed: no capture source")
+            return
+
+        border = 3
+        w = first_pixmap.width()
+        h = first_pixmap.height()
+        if w > border * 2 and h > border * 2:
+            first_pixmap = first_pixmap.copy(border, border, w - (border * 2), h - (border * 2))
+        first_pixmap = self._fit_pixmap_for_recording(first_pixmap)
+
+        ffmpeg_path = self._resolve_ffmpeg_path()
+        if not ffmpeg_path:
+            self.is_grid_recording = False
+            self.update_status("Grid recording start failed: ffmpeg not found")
+            return
+
+        # Show recording state immediately, before ffmpeg setup, to avoid UI lag in exe mode.
         self.btn_grid_record.setText("Stop")
         self.btn_grid_record.setStyleSheet(
             "QPushButton { border: 1px solid #660000; border-radius: 2px; background-color: #3a0000; padding: 2px 8px; } "
             "QPushButton:hover { background-color: #4a0000; }"
         )
-
-        # Red highlight while recording
         self._set_grid_highlight("#ff3b3b", 3)
+        QApplication.processEvents()
+
+        if not self._start_grid_ffmpeg(first_pixmap.width(), first_pixmap.height(), ffmpeg_path):
+            self.is_grid_recording = False
+            self.btn_grid_record.setText("Record")
+            self.btn_grid_record.setStyleSheet(
+                "QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px 8px; } "
+                "QPushButton:hover { background-color: #3a3a3a; }"
+            )
+            self._restore_grid_highlight()
+            self.update_status("Grid recording start failed: ffmpeg pipe init failed")
+            return
+
+        # Write the first frame immediately so output is never header-only.
+        self._write_grid_frame(first_pixmap)
 
         self.grid_recording_timer.start()
         QTimer.singleShot(0, self._capture_grid_frame)
         self.update_status(f"Grid recording started... (saving to: {self.grid_recordings_dir})")
+
+    def _resolve_ffmpeg_path(self):
+        candidates = [
+            shutil.which("ffmpeg"),
+            resource_path("ffmpeg.exe"),
+            resource_path("_resources/ffmpeg.exe"),
+            os.path.join(os.path.dirname(sys.executable), "ffmpeg.exe"),
+            os.path.join(os.path.dirname(sys.executable), "_resources", "ffmpeg.exe"),
+        ]
+
+        for path in candidates:
+            if path and os.path.isfile(path):
+                return path
+
+        try:
+            import imageio_ffmpeg
+            path = imageio_ffmpeg.get_ffmpeg_exe()
+            if path and os.path.isfile(path):
+                return path
+        except Exception:
+            pass
+
+        return None
+
+    def _start_grid_ffmpeg(self, width, height, ffmpeg_path):
+        self.grid_recording_width = int(width)
+        self.grid_recording_height = int(height)
+        cmd = [
+            ffmpeg_path,
+            "-y",
+            "-f", "rawvideo",
+            "-pix_fmt", "rgb24",
+            "-s", f"{width}x{height}",
+            "-r", "30",
+            "-i", "-",
+            "-an",
+            "-c:v", "mpeg4",
+            "-pix_fmt", "yuv420p",
+            self.grid_recording_filepath,
+        ]
+        try:
+            self.grid_recording_proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return self.grid_recording_proc.stdin is not None
+        except Exception as e:
+            print(f"[GRID RECORDING] ffmpeg start failed: {e}")
+            self.grid_recording_proc = None
+            return False
+
+    def _fit_pixmap_for_recording(self, pixmap):
+        if not pixmap or pixmap.isNull():
+            return pixmap
+
+        target_w = self.grid_recording_width or pixmap.width()
+        target_h = self.grid_recording_height or pixmap.height()
+        target_w = max(2, target_w - (target_w % 2))
+        target_h = max(2, target_h - (target_h % 2))
+
+        if self.grid_recording_width == 0 or self.grid_recording_height == 0:
+            self.grid_recording_width = target_w
+            self.grid_recording_height = target_h
+
+        if pixmap.width() != target_w or pixmap.height() != target_h:
+            pixmap = pixmap.scaled(target_w, target_h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+        return pixmap
+
+    def _write_grid_frame(self, pixmap):
+        if not (self.grid_recording_proc and self.grid_recording_proc.stdin):
+            return
+        if not pixmap or pixmap.isNull():
+            return
+
+        fitted = self._fit_pixmap_for_recording(pixmap)
+        frame_bytes = self._pixmap_to_rgb_bytes(fitted)
+        self.grid_recording_proc.stdin.write(frame_bytes)
+        self.grid_recording_frame_count += 1
 
     def stop_grid_recording(self):
         msg = f"[GRID RECORDING] Stop requested, frames captured: {len(self.grid_recording_frames)}"
@@ -1117,14 +1262,28 @@ class MultiViewerApp(QMainWindow):
         # Clear recording highlight
         self._restore_grid_highlight()
 
-        if not self.grid_recording_frames:
+        if self.grid_recording_proc is not None:
+            ret_code = None
+            try:
+                if self.grid_recording_proc.stdin:
+                    self.grid_recording_proc.stdin.close()
+                ret_code = self.grid_recording_proc.wait(timeout=8)
+            except Exception:
+                pass
+            finally:
+                self.grid_recording_proc = None
+
+            if ret_code not in (0, None):
+                self.update_status(f"Grid recording failed (ffmpeg code {ret_code})")
+
+        if self.grid_recording_frame_count <= 0:
             msg = "[GRID RECORDING] No frames, capturing one more frame before save..."
             print(msg)
             self._log_debug(msg)
             self._capture_grid_frame()
 
-        if len(self.grid_recording_frames) > 0:
-            msg = f"[GRID RECORDING] Calling _save_grid_recording with {len(self.grid_recording_frames)} frames"
+        if self.grid_recording_frame_count > 0:
+            msg = f"[GRID RECORDING] Calling _save_grid_recording with {self.grid_recording_frame_count} frames"
             print(msg)
             self._log_debug(msg)
             
@@ -1154,9 +1313,10 @@ class MultiViewerApp(QMainWindow):
                     h = pixmap.height()
                     if w > border * 2 and h > border * 2:
                         pixmap = pixmap.copy(border, border, w - (border * 2), h - (border * 2))
-                    self.grid_recording_frames.append(pixmap)
-                    if len(self.grid_recording_frames) % 30 == 1:  # Log every ~1 second at 30fps
-                        msg = f"[GRID RECORDING] Captured {len(self.grid_recording_frames)} frames"
+                    self._write_grid_frame(pixmap)
+
+                    if self.grid_recording_frame_count % 30 == 1:  # Log every ~1 second at 30fps
+                        msg = f"[GRID RECORDING] Captured {self.grid_recording_frame_count} frames"
                         print(msg)
                         self._log_debug(msg)
                 else:
@@ -1168,123 +1328,46 @@ class MultiViewerApp(QMainWindow):
                 print(msg)
                 self._log_debug(msg)
 
+    def _pixmap_to_rgb_bytes(self, pixmap):
+        image = pixmap.toImage().convertToFormat(pixmap.toImage().Format.Format_RGB888)
+        width = image.width()
+        height = image.height()
+        bytes_per_line = image.bytesPerLine()
+
+        ptr = image.constBits()
+        if hasattr(ptr, 'setsize'):
+            ptr.setsize(bytes_per_line * height)
+            raw = bytes(ptr)
+        else:
+            raw = ptr.tobytes()
+
+        if bytes_per_line == width * 3:
+            return raw
+
+        row_size = width * 3
+        packed = bytearray(row_size * height)
+        for y in range(height):
+            src_start = y * bytes_per_line
+            src_end = src_start + row_size
+            dst_start = y * row_size
+            packed[dst_start:dst_start + row_size] = raw[src_start:src_end]
+        return bytes(packed)
+
     def _save_grid_recording(self):
-        """Save grid recording as MP4 (fallback GIF)."""
+        """Finalize grid recording status after ffmpeg streaming."""
         try:
             if not hasattr(self, 'grid_recordings_dir'):
-                import ctypes
-                from ctypes import wintypes
-                CSIDL_MYVIDEO = 0x0e
-                buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
-                ctypes.windll.shell32.SHGetFolderPathW(None, CSIDL_MYVIDEO, None, 0, buf)
-                videos_folder = buf.value
-                self.grid_recordings_dir = os.path.join(videos_folder, "Multiviewer Recordings")
-                os.makedirs(self.grid_recordings_dir, exist_ok=True)
-                self._log_debug(f"[GRID RECORDING] Created output dir: {self.grid_recordings_dir}")
-
-            timestamp = self.grid_recording_start_time.strftime("%Y%m%d_%H%M%S")
-            self.grid_recording_frames = [p for p in self.grid_recording_frames if p and not p.isNull()]
-            if not self.grid_recording_frames:
-                msg = "No grid frames recorded"
-                self._log_debug(f"[GRID RECORDING] {msg}")
-                self.update_status(msg)
                 return
 
-            msg = f"[GRID RECORDING] Saving {len(self.grid_recording_frames)} frames to {self.grid_recordings_dir}"
-            print(msg)
-            self._log_debug(msg)
-
-            try:
-                import imageio
-                import numpy as np
-
-                filename = f"GRID_{timestamp}.mp4"
-                filepath = os.path.join(self.grid_recordings_dir, filename)
-
-                first_frame = self.grid_recording_frames[0]
-                width = first_frame.width()
-                height = first_frame.height()
-
-                msg = f"[GRID RECORDING] Creating MP4: {width}x{height} @ 30fps using imageio, output: {filepath}"
-                print(msg)
-                self._log_debug(msg)
-                writer = imageio.get_writer(filepath, fps=30, codec='libx264', pixelformat='yuv420p')
-                try:
-                    for i, pixmap in enumerate(self.grid_recording_frames):
-                        image = pixmap.toImage()
-                        image = image.convertToFormat(image.Format.Format_RGB888)
-
-                        width = image.width()
-                        height = image.height()
-                        data = image.bits().tobytes()
-                        bytes_per_line = image.bytesPerLine()
-                        arr = np.frombuffer(data, dtype=np.uint8).reshape(height, bytes_per_line)
-                        arr = arr[:, :width * 3]
-                        frame = arr.reshape(height, width, 3)
-
-                        writer.append_data(frame)
-                        if (i + 1) % 30 == 0:
-                            msg = f"[GRID RECORDING]   Wrote frame {i + 1}/{len(self.grid_recording_frames)}"
-                            print(msg)
-                            self._log_debug(msg)
-                finally:
-                    writer.close()
-                    msg = "[GRID RECORDING] Writer closed successfully"
-                    print(msg)
-                    self._log_debug(msg)
-
+            filepath = self.grid_recording_filepath
+            if filepath and os.path.exists(filepath) and os.path.getsize(filepath) > 0:
                 msg = f"[GRID RECORDING] MP4 saved successfully: {filepath}"
                 print(msg)
                 self._log_debug(msg)
                 self.update_status(f"Grid MP4 saved: {filepath}")
                 self.set_last_capture(filepath, "Recording")
-
-            except Exception as e:
-                msg = f"[GRID RECORDING] MP4 failed ({type(e).__name__}: {str(e)}), trying GIF fallback..."
-                print(msg)
-                self._log_debug(msg)
-                try:
-                    from PIL import Image
-
-                    filename = f"GRID_{timestamp}.gif"
-                    filepath = os.path.join(self.grid_recordings_dir, filename)
-                    msg = f"[GRID RECORDING] Creating GIF fallback: {filepath}"
-                    print(msg)
-                    self._log_debug(msg)
-
-                    pil_frames = []
-                    for i, pixmap in enumerate(self.grid_recording_frames):
-                        temp_path = os.path.join(self.grid_recordings_dir, f"_grid_frame_{i}.png")
-                        pixmap.save(temp_path)
-                        pil_frames.append(Image.open(temp_path))
-
-                    if pil_frames:
-                        pil_frames[0].save(
-                            filepath,
-                            save_all=True,
-                            append_images=pil_frames[1:],
-                            duration=33,
-                            loop=0,
-                            optimize=False
-                        )
-
-                        msg = f"[GRID RECORDING] GIF saved successfully: {filepath}"
-                        print(msg)
-                        self._log_debug(msg)
-                        self.update_status(f"Grid GIF saved: {filepath}")
-                        self.set_last_capture(filepath, "Recording")
-
-                        for i in range(len(pil_frames)):
-                            temp_path = os.path.join(self.grid_recordings_dir, f"_grid_frame_{i}.png")
-                            try:
-                                os.remove(temp_path)
-                            except:
-                                pass
-                except Exception as gif_error:
-                    msg = f"[GRID RECORDING] GIF fallback failed: {type(gif_error).__name__}: {str(gif_error)}"
-                    print(msg)
-                    self._log_debug(msg)
-                    self.update_status(f"Grid recording save failed: {str(gif_error)}")
+            else:
+                self.update_status("Grid recording save failed: empty output")
 
         except Exception as e:
             msg = f"[GRID RECORDING] Fatal error: {type(e).__name__}: {str(e)}"
@@ -1786,12 +1869,14 @@ class MultiViewerApp(QMainWindow):
         # --- SCANNER TAB ---
         self.tab_scanner = ScannerTab(self)
         self.tab_apps = AppTab(self)
+        self.tab_plugins = PluginTab(self)
         
         self.tabs_sidebar.addTab(self.tab_grids, "Grids")
         self.tabs_sidebar.addTab(self.tab_presets, "Presets")
         self.tabs_sidebar.addTab(self.tab_web, "WEB")
         self.tabs_sidebar.addTab(self.tab_scanner, "SCAN")
         self.tabs_sidebar.addTab(self.tab_apps, "APPS")
+        self.tabs_sidebar.addTab(self.tab_plugins, "PLUGINS")
         
         self.tabs_sidebar.currentChanged.connect(self.adjust_sidebar_height)
         sidebar_layout.addWidget(self.tabs_sidebar)
@@ -1926,7 +2011,15 @@ class MultiViewerApp(QMainWindow):
         if self.window_manager:
             self.window_manager.stop()
         
-        # 3. Stop de scanners en servers
+        # 3. Stop alle plugins
+        if hasattr(self, 'plugin_manager'):
+            self.plugin_manager.stop_all()
+
+        # 4. Stop alle stream proxies
+        if hasattr(self, 'stream_manager'):
+            self.stream_manager.stop_all()
+
+        # 4. Stop de scanners en servers
         if hasattr(self, 'web_thread'):
             self.web_thread.terminate()
             self.web_thread.wait()
@@ -2257,19 +2350,11 @@ class MultiViewerApp(QMainWindow):
         span_h = max(1, span_h)
         span_w = max(1, span_w)
         
-        # Voor HOEKEN: maak vierkant (backward compatible gedrag)
-        # Voor EDGES: gebruik niet-vierkante span
-        is_corner = self.resize_handle_loc in ['tl', 'tr', 'bl', 'br']
-        if is_corner:
-            # Hoeken maken vierkante tiles
-            new_span = max(span_h, span_w)
-            new_span_rows = new_span
-            new_span_cols = new_span
-        else:
-            # Edges maken rechthoekige tiles
-            new_span_rows = span_h
-            new_span_cols = span_w
-            new_span = max(span_h, span_w)  # Voor backward compatibility checks
+        # Hoeken EN edges gebruiken onafhankelijke row/col spans.
+        # Dit voorkomt ongewenste square-snapping bij diagonaal resizen.
+        new_span_rows = span_h
+        new_span_cols = span_w
+        new_span = max(span_h, span_w)  # Backward compatibility met oude 'span'
         
         # Boundary checks
         if r1 + new_span_rows > self.layout_rows: new_span_rows = self.layout_rows - r1
