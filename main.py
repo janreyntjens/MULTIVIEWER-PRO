@@ -921,6 +921,10 @@ class MultiViewerApp(QMainWindow):
                     return candidate
             return "ffmpeg"
         self.stream_manager = StreamManager(ffmpeg_path=_find_ffmpeg())
+
+        # Initialize NdiManager (NDI bron ontdekking + proxy)
+        from services.ndi_manager import NdiManager, ndi_available
+        self.ndi_manager = NdiManager() if ndi_available() else None
         
         self.navigation_context = 'grid'
         self.preset_action_mode = None 
@@ -2018,6 +2022,10 @@ class MultiViewerApp(QMainWindow):
         # 4. Stop alle stream proxies
         if hasattr(self, 'stream_manager'):
             self.stream_manager.stop_all()
+
+        # 5. Stop NDI manager
+        if hasattr(self, 'ndi_manager') and self.ndi_manager:
+            self.ndi_manager.stop_all()
 
         # 4. Stop de scanners en servers
         if hasattr(self, 'web_thread'):

@@ -1076,6 +1076,13 @@ class TileWidget(QFrame):
                             self.btn_rtsp_quality.show()
                         else:
                             self.btn_rtsp_quality.hide()
+
+            # NDI stream: via NdiManager → lokale MJPEG proxy
+            elif url.lower().startswith("ndi://"):
+                    source_name = url[6:]  # strip "ndi://"
+                    ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
+                    if ndi_mgr and source_name:
+                        url = ndi_mgr.get_proxy_url(source_name) or url
                 # Als stream_manager niet beschikbaar: url onveranderd laten (zal niet laden)
 
             # Show webview
@@ -1734,25 +1741,66 @@ class TileWidget(QFrame):
             self.webview.reload()
 
     def show_context_menu(self, pos):
-        # We delegeren dit naar de main app, die weet beter wat er moet gebeuren
-        # Of we bouwen het hier, maar het roept main app functies aan.
-        # Voor nu: laat main app het doen als die methode bestaat, anders negeer.
-        # Maar de originele code deed dit anders (het was in MainWindow).
-        
-        # Omdat context menu in MainWindow zat, roepen we MainWindow aan?
-        # Nee, TileWidget had geen context menu in de oude code? 
-        # Jawel: self.header.customContextMenuRequested.connect(self.show_context_menu) in de oude main.py?
-        # Laten we kijken naar de oude main.py... TileWidget had show_context_menu.
-        
-        from PySide6.QtWidgets import QMenu
+        from PySide6.QtWidgets import QMenu, QDialog
         menu = QMenu(self)
         action_refresh = menu.addAction("Reload")
         action_refresh.triggered.connect(self.handle_reload)
-        
+
+        # NDI bron kiezen (alleen tonen als NDI beschikbaar is)
+        ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
+        if ndi_mgr:
+            menu.addSeparator()
+            action_ndi = menu.addAction("📡 NDI Stream kiezen...")
+            action_ndi.triggered.connect(self._pick_ndi_source)
+
+        menu.addSeparator()
         action_close = menu.addAction("Remove from Grid")
         action_close.triggered.connect(self.handle_unassign)
-        
+
         menu.exec(self.header.mapToGlobal(pos))
+
+    def _pick_ndi_source(self):
+        """Toon een dialog om een NDI bron te kiezen voor deze tile."""
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QListWidget, QListWidgetItem, QDialogButtonBox, QLabel
+        ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
+        if not ndi_mgr:
+            return
+
+        sources = ndi_mgr.get_sources()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("NDI Stream kiezen")
+        dlg.setFixedSize(380, 280)
+        dlg.setStyleSheet("QDialog { background:#1a1a1a; color:#eee; } QLabel { color:#aaa; }")
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("Beschikbare NDI bronnen op het netwerk:"))
+        lst = QListWidget()
+        lst.setStyleSheet(
+            "QListWidget { background:#111; border:1px solid #444; color:#eee; }"
+            "QListWidget::item:selected { background:#2a1a3a; }"
+        )
+        if sources:
+            for name in sources:
+                item = QListWidgetItem(f"📡  {name}")
+                item.setData(Qt.UserRole, name)
+                lst.addItem(item)
+        else:
+            lst.addItem(QListWidgetItem("Geen NDI bronnen gevonden..."))
+        lay.addWidget(lst)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.setStyleSheet("QPushButton { background:#222; color:#eee; border:1px solid #444; padding:5px 15px; border-radius:3px; }")
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        lay.addWidget(btns)
+
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            selected = lst.selectedItems()
+            if selected:
+                source_name = selected[0].data(Qt.UserRole)
+                if source_name:
+                    proxy_url = ndi_mgr.get_proxy_url(source_name)
+                    self.data['url'] = f"ndi://{source_name}"
+                    self.has_loaded_once = False
+                    self.load_content()
         
     def dragEnterEvent(self, event):
         if event.mimeData().hasFormat("application/x-multiviewer-grid-tile") or \

@@ -84,10 +84,48 @@ class PluginTab(QWidget):
         """)
         layout.addWidget(self.list_plugins, 1)
 
+        # ----- NDI Sources sectie -----
+        from services.ndi_manager import ndi_available
+        if ndi_available():
+            sep = QLabel("NDI Sources:")
+            sep.setStyleSheet("color:#eee; font-weight:bold; margin-top:8px; border-top:1px solid #333; padding-top:8px;")
+            layout.addWidget(sep)
+
+            self.list_ndi = QListWidget()
+            self.list_ndi.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.list_ndi.setMaximumHeight(160)
+            self.list_ndi.setStyleSheet("""
+                QListWidget { background:rgba(0,0,0,0.3); border:1px solid #333; border-radius:4px; outline:0; }
+                QListWidget::item { background:#1a1a1a; border-radius:3px; margin:2px 0; border:1px solid #2a2a2a; padding:6px 10px; color:#eee; }
+                QListWidget::item:hover { border-color:#9b59b6; background:#222; }
+                QListWidget::item:selected { background:#2a1a3a; border:1px solid #9b59b6; }
+            """)
+            layout.addWidget(self.list_ndi)
+
+            btn_ndi_add = QPushButton("+ NDI bron toevoegen aan Sources")
+            btn_ndi_add.setFixedHeight(30)
+            btn_ndi_add.setStyleSheet("""
+                QPushButton { background:#1a1a2a; color:#9b59b6; border:1px solid #9b59b6; border-radius:4px; font-size:11px; font-weight:bold; }
+                QPushButton:hover { background:#2a1a3a; color:white; }
+                QPushButton:disabled { background:#111; color:#444; border-color:#333; }
+            """)
+            btn_ndi_add.clicked.connect(self._add_ndi_source)
+            layout.addWidget(btn_ndi_add)
+            self._btn_ndi_add = btn_ndi_add
+            self._no_ndi_lbl = None
+        else:
+            lbl = QLabel("NDI niet beschikbaar (pip install ndi-python)")
+            lbl.setStyleSheet("color:#555; font-size:11px; margin-top:5px;")
+            layout.addWidget(lbl)
+
     def _connect_signals(self):
         self.plugin_manager.plugins_discovered.connect(self._populate_list)
         self.plugin_manager.plugin_started.connect(self._refresh_item)
         self.plugin_manager.plugin_stopped.connect(self._refresh_item)
+        # NDI bronnen verbinden als beschikbaar
+        ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
+        if ndi_mgr:
+            ndi_mgr.sources_updated.connect(self._update_ndi_list)
 
     # ------------------------------------------------------------------
     # Lijst populeren
@@ -235,3 +273,37 @@ class PluginTab(QWidget):
                         btn.setEnabled(enabled)
                         btn.setText(text)
                 break
+
+    # ------------------------------------------------------------------
+    # NDI hulpmethodes
+    # ------------------------------------------------------------------
+
+    def _update_ndi_list(self, source_names: list):
+        if not hasattr(self, "list_ndi"):
+            return
+        self.list_ndi.clear()
+        if not source_names:
+            item = QListWidgetItem("🔍 Zoeken naar NDI bronnen...")
+            item.setForeground(QColor("#555"))
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+            self.list_ndi.addItem(item)
+            return
+        for name in source_names:
+            item = QListWidgetItem(f"📡  {name}")
+            item.setData(Qt.UserRole, name)
+            self.list_ndi.addItem(item)
+
+    def _add_ndi_source(self):
+        if not hasattr(self, "list_ndi"):
+            return
+        selected = self.list_ndi.selectedItems()
+        if not selected:
+            return
+        source_name = selected[0].data(Qt.UserRole)
+        if not source_name:
+            return
+        ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
+        if ndi_mgr:
+            proxy_url = ndi_mgr.get_proxy_url(source_name)
+            self.parent_app.add_tile(proxy_url, source_name)
+            self.parent_app.update_status(f"NDI bron '{source_name}' toegevoegd")
