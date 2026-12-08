@@ -7,7 +7,7 @@ import io
 import socket
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -88,8 +88,8 @@ class _NdiMjpegHandler(BaseHTTPRequestHandler):
 
 class NdiProxy:
     """
-    Ontvangt frames van een NDI bron en serveert ze als MJPEG via HTTP.
-    Doet zijn eigen NDI discovery in een achtergrond-thread.
+    Ontvangt NDI frames en serveert ze als MJPEG via HTTP.
+    Gebruikt ThreadingHTTPServer zodat meerdere connecties tegelijk kunnen.
     """
 
     def __init__(self, source_name, port):
@@ -108,7 +108,9 @@ class NdiProxy:
         class Handler(_NdiMjpegHandler):
             proxy = proxy_self
 
-        self._server = HTTPServer(("127.0.0.1", self.port), Handler)
+        # ThreadingHTTPServer: elke request krijgt zijn eigen thread
+        self._server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         threading.Thread(target=self._receive_loop, daemon=True).start()
 
@@ -117,8 +119,6 @@ class NdiProxy:
             return
 
         ndi.initialize()
-
-        # Eigen finder om de bron te zoeken (max 10 seconden)
         finder = ndi.find_create_v2()
         source = None
         deadline = time.monotonic() + 10.0
@@ -137,12 +137,11 @@ class NdiProxy:
             ndi.find_destroy(finder)
             return
 
-        # Connect VOOR find_destroy zodat source-object geldig blijft
         recv_desc = ndi.RecvCreateV3()
         recv_desc.color_format = ndi.RECV_COLOR_FORMAT_RGBX_RGBA
         self._receiver = ndi.recv_create_v3(recv_desc)
         ndi.recv_connect(self._receiver, source)
-        ndi.find_destroy(finder)  # Nu pas vernietigen
+        ndi.find_destroy(finder)
         print("[NdiProxy] Verbonden met " + self.source_name)
 
         while not self._stopping:
@@ -223,17 +222,21 @@ class NdiManager(QObject):
         return list(self._sources)
 
     def get_proxy_url(self, source_name):
+        # Als proxy al draait en niet gestopt is, geef bestaande URL
         if source_name in self._proxies:
-            return self._proxies[source_name].proxy_url
+            proxy = self._proxies[source_name]
+            if not proxy._stopping:
+                return proxy.proxy_url
+            del self._proxies[source_name]
 
         port = self._find_free_port()
         if port is None:
             return ""
 
         proxy = NdiProxy(source_name, port)
-        proxy.start()  # Proxy doet zelf de discovery
+        proxy.start()
         self._proxies[source_name] = proxy
-        print("[NdiManager] NDI proxy gestart voor " + source_name)
+        print("[NdiManager] NDI proxy gestart:", source_name)
         return proxy.proxy_url
 
     def stop_all(self):
