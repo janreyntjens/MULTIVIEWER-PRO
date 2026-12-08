@@ -246,9 +246,46 @@ class PluginManager(QObject):
             if exe and (cwd / exe).exists():
                 return [str(cwd / exe)], cwd
             elif script and (cwd / script).exists():
-                return [self._resolve_python(cwd), str(cwd / script)], cwd
+                return [self._ensure_plugin_env(plugin), str(cwd / script)], cwd
 
         return None, None
+
+    def _ensure_plugin_env(self, plugin: PluginInfo) -> str:
+        """
+        Zorgt dat een plugin een werkende Python-omgeving heeft.
+        1. Bestaande .venv gevonden → gebruik die.
+        2. Geen .venv maar requirements.txt aanwezig → maak .venv en installeer.
+        3. Geen requirements.txt → gebruik Multiviewer's Python als fallback.
+
+        Returns:
+            Pad naar de juiste Python interpreter.
+        """
+        python = self._resolve_python(plugin.plugin_dir)
+        if python != sys.executable:
+            return python  # eigen .venv gevonden
+
+        req_file = plugin.plugin_dir / "requirements.txt"
+        if not req_file.exists():
+            return sys.executable
+
+        # Maak .venv aan en installeer requirements
+        venv_dir = plugin.plugin_dir / ".venv"
+        print(f"[PluginManager] Geen .venv gevonden voor '{plugin.name}', aanmaken...")
+        try:
+            import venv as _venv
+            _venv.create(str(venv_dir), with_pip=True)
+            new_python = self._resolve_python(plugin.plugin_dir)
+            print(f"[PluginManager] Installeer dependencies: {req_file.name}")
+            subprocess.run(
+                [new_python, "-m", "pip", "install", "-r", str(req_file), "--quiet"],
+                check=True,
+                timeout=180,
+            )
+            print(f"[PluginManager] Dependencies gereed voor '{plugin.name}'")
+            return new_python
+        except Exception as e:
+            print(f"[PluginManager] Kon .venv niet aanmaken voor '{plugin.name}': {e}")
+            return sys.executable
 
     def _resolve_python(self, plugin_dir: Path) -> str:
         """

@@ -179,7 +179,7 @@ class PluginTab(QWidget):
         if not plugin:
             return
 
-        self._set_button_state(plugin_id, enabled=False, text="⏳ Starten...")
+        self._set_button_state(plugin_id, enabled=False, text="⏳ Omgeving instellen...")
 
         worker = _PluginStartWorker(self.plugin_manager, plugin_id)
         worker.succeeded.connect(self._on_plugin_ready)
