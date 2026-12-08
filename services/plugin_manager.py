@@ -198,16 +198,28 @@ class PluginManager(QObject):
             return False
 
     def stop_plugin(self, plugin_id: str) -> None:
-        """Stop het proces van een plugin netjes."""
+        """Stop het proces van een plugin netjes, inclusief alle child-processen."""
         plugin = self._plugins.get(plugin_id)
         if not plugin:
             return
         if plugin.process and plugin.process.poll() is None:
-            plugin.process.terminate()
-            try:
-                plugin.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                plugin.process.kill()
+            pid = plugin.process.pid
+            if os.name == "nt":
+                # taskkill /T doodt de volledige processboom (npm → node.exe)
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    capture_output=True,
+                )
+            else:
+                try:
+                    import signal as _signal
+                    os.killpg(os.getpgid(pid), _signal.SIGTERM)
+                except Exception:
+                    plugin.process.terminate()
+                try:
+                    plugin.process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    plugin.process.kill()
         plugin.process = None
         plugin.is_running = False
         self.plugin_stopped.emit(plugin_id)
