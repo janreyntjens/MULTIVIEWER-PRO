@@ -304,6 +304,7 @@ class PluginTab(QWidget):
             return
         ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
         if ndi_mgr:
-            proxy_url = ndi_mgr.get_proxy_url(source_name)
-            self.parent_app.add_tile(proxy_url, source_name)
+            # Sla op als ndi:// URL zodat de tile na herstart de proxy herstart
+            ndi_mgr.get_proxy_url(source_name)  # start proxy alvast
+            self.parent_app.add_tile(f"ndi://{source_name}", source_name)
             self.parent_app.update_status(f"NDI bron '{source_name}' toegevoegd")

@@ -123,11 +123,10 @@ class NdiProxy:
         if not HAS_NDI:
             return
 
-        # Initialiseer NDI als dat nog niet gedaan is
         ndi.initialize()
-
-        # Zoek de bron op naam
         finder = ndi.find_create_v2()
+
+        # Stap 1: zoek de bron op naam (finder blijft ACTIEF tijdens verbinden)
         source = None
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline and not self._stopping:
@@ -139,19 +138,23 @@ class NdiProxy:
             if source:
                 break
             time.sleep(0.5)
-        ndi.find_destroy(finder)
 
         if not source or self._stopping:
             print(f"[NdiProxy] Bron niet gevonden: {self.source_name}")
+            ndi.find_destroy(finder)
             return
 
-        # Maak receiver aan
+        # Stap 2: maak receiver aan en verbind VOORDAT finder vernietigd wordt
         recv_desc = ndi.RecvCreateV3()
         recv_desc.color_format = ndi.RECV_COLOR_FORMAT_BGRX_BGRA
         self._receiver = ndi.recv_create_v3(recv_desc)
         ndi.recv_connect(self._receiver, source)
         print(f"[NdiProxy] Verbonden met '{self.source_name}'")
 
+        # Stap 3: nu pas finder vrijgeven (source struct gekopieerd door recv_connect)
+        ndi.find_destroy(finder)
+
+        # Stap 4: frame loop
         while not self._stopping:
             frame_type, video, audio, metadata = ndi.recv_capture_v3(self._receiver, 100)
 
@@ -170,6 +173,8 @@ class NdiProxy:
                         self._latest_jpeg = buf.getvalue()
                 except Exception as e:
                     print(f"[NdiProxy] Frame fout: {e}")
+            elif frame_type == ndi.FRAME_TYPE_NONE:
+                time.sleep(0.01)
 
         # Opruimen
         if self._receiver:
