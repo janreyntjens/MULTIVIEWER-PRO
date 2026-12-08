@@ -94,6 +94,7 @@ class RtspProxy:
         self._ffmpeg_path = ffmpeg_path
         self._ffmpeg   = None
         self._server   = None
+        self._stopping = False
 
     def start(self):
         proxy_self = self
@@ -129,7 +130,7 @@ class RtspProxy:
             print(f"[StreamManager] FFmpeg start mislukt: {e}")
 
     def read_chunk(self, size):
-        if not self._ffmpeg or not self._ffmpeg.stdout:
+        if self._stopping or not self._ffmpeg or not self._ffmpeg.stdout:
             return None
         try:
             data = self._ffmpeg.stdout.read(size)
@@ -138,18 +139,28 @@ class RtspProxy:
             return None
 
     def stop(self):
+        self._stopping = True  # Signaleer read_chunk om te stoppen
+
+        # 1. Sluit FFmpeg stdout → read_chunk returnt None → HTTP handler loop stopt
+        if self._ffmpeg:
+            try:
+                self._ffmpeg.stdout.close()
+            except Exception:
+                pass
+            if self._ffmpeg.poll() is None:
+                self._ffmpeg.terminate()
+                try:
+                    self._ffmpeg.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self._ffmpeg.kill()
+        self._ffmpeg = None
+
+        # 2. Nu de handler gestopt is, shutdown de server zonder deadlock
         if self._server:
             try:
                 self._server.shutdown()
             except Exception:
                 pass
-        if self._ffmpeg and self._ffmpeg.poll() is None:
-            self._ffmpeg.terminate()
-            try:
-                self._ffmpeg.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self._ffmpeg.kill()
-        self._ffmpeg = None
         self._server = None
 
 
