@@ -70,6 +70,14 @@ class RtspCredentialDialog(QDialog):
         row_brand.addWidget(self.cmb_brand, 1)
         lay.addLayout(row_brand)
 
+        # Naam (aanpasbaar label voor de tile)
+        row_name = QHBoxLayout()
+        row_name.addWidget(QLabel("Naam:              "))
+        self.inp_name = QLineEdit(self._label)
+        self.inp_name.setPlaceholderText("bijv. STAGE LEFT, CAM 1")
+        row_name.addWidget(self.inp_name, 1)
+        lay.addLayout(row_name)
+
         # Credentials
         row_user = QHBoxLayout()
         row_user.addWidget(QLabel("Gebruikersnaam:"))
@@ -168,6 +176,9 @@ class RtspCredentialDialog(QDialog):
         return self._make_url()
 
     def get_label(self) -> str:
-        brand_info = RTSP_BRANDS.get(self.brand, RTSP_BRANDS["unknown"])
+        name = self.inp_name.text().strip()
+        if not name:
+            brand_info = RTSP_BRANDS.get(self.brand, RTSP_BRANDS["unknown"])
+            name = f"{brand_info['label']} Camera"
         qual = "Main" if self.cmb_qual.currentIndex() == 0 else "Sub"
-        return f"{brand_info['label']} Camera ({qual})"
+        return f"{name} ({qual})"

@@ -629,6 +629,20 @@ class TileWidget(QFrame):
         self.btn_reload.setStyleSheet("QPushButton { border: 1px solid #555; border-radius: 2px; background-color: #2a2a2a; padding: 2px; } QPushButton:hover { background-color: #3a3a3a; }")
         hl.addWidget(self.btn_reload)
 
+        # HD/SD toggle — alleen zichtbaar bij geconfigureerde RTSP tiles
+        self.btn_rtsp_quality = QPushButton("HD")
+        self.btn_rtsp_quality.setObjectName("BtnRtspQuality")
+        self.btn_rtsp_quality.setFixedSize(26, 18)
+        self.btn_rtsp_quality.setToolTip("Wissel Main/Sub stream")
+        self.btn_rtsp_quality.setStyleSheet(
+            "QPushButton { border: 1px solid #3a5a3a; border-radius: 2px; "
+            "background-color: #1a3a1a; color: #00ff88; font-size: 9px; font-weight: bold; padding: 0px; }"
+            "QPushButton:hover { background-color: #2a5a2a; }"
+        )
+        self.btn_rtsp_quality.clicked.connect(self._toggle_rtsp_quality)
+        self.btn_rtsp_quality.hide()
+        hl.addWidget(self.btn_rtsp_quality)
+
         self.btn_screenshot = QPushButton()
         self.btn_screenshot.setText("")
         self.btn_screenshot.setObjectName("BtnScreenshot")
@@ -1054,6 +1068,14 @@ class TileWidget(QFrame):
                 stream_mgr = getattr(self.parent_app, "stream_manager", None)
                 if stream_mgr:
                     url = stream_mgr.get_proxy_url(url)
+                    # Toon HD/SD knop alleen voor geconfigureerde RTSP (heeft @)
+                    if hasattr(self, 'btn_rtsp_quality'):
+                        orig = (self.data.get('url', '') or '').lower()
+                        if orig.startswith("rtsp://") and "@" in orig:
+                            self._update_rtsp_quality_btn()
+                            self.btn_rtsp_quality.show()
+                        else:
+                            self.btn_rtsp_quality.hide()
                 # Als stream_manager niet beschikbaar: url onveranderd laten (zal niet laden)
 
             # Show webview
@@ -1553,6 +1575,87 @@ class TileWidget(QFrame):
 
     def handle_unassign(self):
         self.parent_app.unassign_tile(self.list_index)
+
+    # ------------------------------------------------------------------
+    # RTSP kwaliteitswissel (Main ↔ Sub stream)
+    # ------------------------------------------------------------------
+
+    def _switch_rtsp_quality(self, url: str):
+        """
+        Geeft de alternate quality RTSP URL terug (main ↔ sub).
+        Ondersteunt Dahua, Hikvision, Panasonic en generieke varianten.
+        """
+        import re
+        # Dahua: subtype=0 ↔ subtype=1
+        if "subtype=0" in url:
+            return url.replace("subtype=0", "subtype=1")
+        if "subtype=1" in url:
+            return url.replace("subtype=1", "subtype=0")
+        # Hikvision: Channels/101 ↔ Channels/102
+        if re.search(r"/Channels/\d01\b", url):
+            return re.sub(r"(/Channels/)(\d)01\b", lambda m: f"{m.group(1)}{m.group(2)}02", url)
+        if re.search(r"/Channels/\d02\b", url):
+            return re.sub(r"(/Channels/)(\d)02\b", lambda m: f"{m.group(1)}{m.group(2)}01", url)
+        # Panasonic: stream_1 ↔ stream_2
+        if "stream_1" in url:
+            return url.replace("stream_1", "stream_2")
+        if "stream_2" in url:
+            return url.replace("stream_2", "stream_1")
+        return url  # onbekend formaat → ongewijzigd
+
+    def _is_rtsp_main(self, url: str) -> bool:
+        """True als de URL de main/HD stream is."""
+        import re
+        if "subtype=0" in url:
+            return True
+        if "subtype=1" in url:
+            return False
+        if re.search(r"/Channels/\d01\b", url):
+            return True
+        if re.search(r"/Channels/\d02\b", url):
+            return False
+        if "stream_1" in url:
+            return True
+        if "stream_2" in url:
+            return False
+        return True  # aanname: main
+
+    def _update_rtsp_quality_btn(self):
+        url = (self.data.get('url', '') or '').lower()
+        is_main = self._is_rtsp_main(url)
+        if is_main:
+            self.btn_rtsp_quality.setText("HD")
+            self.btn_rtsp_quality.setStyleSheet(
+                "QPushButton { border:1px solid #3a5a3a; border-radius:2px; "
+                "background:#1a3a1a; color:#00ff88; font-size:9px; font-weight:bold; padding:0px; }"
+                "QPushButton:hover { background:#2a5a2a; }"
+            )
+            self.btn_rtsp_quality.setToolTip("Actief: Main stream (HD) — klik voor Sub stream (SD)")
+        else:
+            self.btn_rtsp_quality.setText("SD")
+            self.btn_rtsp_quality.setStyleSheet(
+                "QPushButton { border:1px solid #5a4a1a; border-radius:2px; "
+                "background:#3a2a0a; color:#ffaa00; font-size:9px; font-weight:bold; padding:0px; }"
+                "QPushButton:hover { background:#5a4a1a; }"
+            )
+            self.btn_rtsp_quality.setToolTip("Actief: Sub stream (SD) — klik voor Main stream (HD)")
+
+    def _toggle_rtsp_quality(self):
+        """Wissel de RTSP tile tussen main en sub stream."""
+        old_url = (self.data.get('url', '') or '').strip()
+        if not old_url.lower().startswith("rtsp://"):
+            return
+        new_url = self._switch_rtsp_quality(old_url)
+        if new_url == old_url:
+            return
+        # Stop oude proxy, start nieuwe
+        stream_mgr = getattr(self.parent_app, "stream_manager", None)
+        if stream_mgr:
+            stream_mgr.stop_proxy(old_url)
+        self.data['url'] = new_url
+        self._update_rtsp_quality_btn()
+        self.has_loaded_once = False
+        self.load_content()
 
     def open_live_url(self):
         import webbrowser
