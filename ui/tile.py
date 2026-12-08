@@ -291,6 +291,12 @@ class DropWebEngineView(QWebEngineView):
             except Exception as e: 
                 print(f"Insert error: {e}")
 
+        else:
+            # Geen Multiviewer MIME-type → interne HTML5 drag van de webpagina zelf
+            # (bijv. Helios Monitor's processor→button drag)
+            # Geef de drop door aan Chromium zodat JavaScript ondrop handlers vuren.
+            super().dropEvent(event)
+
 class GridOverlay(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
