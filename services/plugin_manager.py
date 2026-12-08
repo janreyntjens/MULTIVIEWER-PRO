@@ -172,16 +172,10 @@ class PluginManager(QObject):
             )
 
             if plugin.display_mode == "window":
-                # Wacht op het venster van dit proces (max 20s)
-                hwnd = self._wait_for_window_by_pid(plugin.process.pid, timeout=20)
-                if hwnd:
-                    plugin.hwnd = hwnd
-                    plugin.is_running = True
-                    self.plugin_started.emit(plugin_id)
-                    return True
-                else:
-                    self.plugin_error.emit(plugin_id, f"Timeout: venster van '{plugin.name}' verscheen niet")
-                    return False
+                # Geen wachttijd — de tile's ingebouwde watchdog zoekt het venster via titel
+                plugin.is_running = True
+                self.plugin_started.emit(plugin_id)
+                return True
 
             elif plugin.port:
                 if self._wait_for_port(plugin.port, timeout=15):

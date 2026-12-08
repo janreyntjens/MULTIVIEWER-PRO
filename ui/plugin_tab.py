@@ -195,11 +195,11 @@ class PluginTab(QWidget):
 
         label = plugin.multiviewer.get("tile_label", plugin.name)
 
-        if plugin.display_mode == "window" and plugin.hwnd:
-            # Embed het applicatievenster direct in een Multiviewer tile
-            self.parent_app.add_tile(f"native://{plugin.hwnd}", label, plugin.launch.get("script", ""))
+        if plugin.display_mode == "window":
+            # native://0 = ongeldig HWND → tile toont "Searching..." en vindt
+            # het venster automatisch via de ingebouwde watchdog (zoekt op windowtitel = label)
+            self.parent_app.add_tile("native://0", label, "")
         else:
-            # Open als browser-tile (web_server of web-modus)
             self.parent_app.add_tile(plugin.url, label)
 
         self.parent_app.update_status(f"Plugin '{plugin.name}' geopend als bron")
