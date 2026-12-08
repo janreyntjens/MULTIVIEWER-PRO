@@ -224,11 +224,28 @@ class PluginManager(QObject):
     def _build_launch_command(self, plugin: PluginInfo):
         """
         Bouw het launch commando op basis van plugin type.
-        Gebruikt de beste beschikbare runtime-directory (submodule of geïnstalleerde kopie).
+        In frozen (PyInstaller) mode: gebruik gebundelde exe uit _resources/plugins/.
+        In dev mode: gebruik geïnstalleerde kopie via _find_runtime_dir.
 
         Returns:
             Tuple (cmd_list, cwd_path) of (None, None) bij mislukking.
         """
+        # --- Frozen mode: gebruik gebundelde plugin exe ---
+        if getattr(sys, "frozen", False):
+            try:
+                from utils.helpers import resource_path
+                plugins_res = Path(resource_path("_resources/plugins"))
+            except Exception:
+                plugins_res = Path(sys._MEIPASS) / "_resources" / "plugins"
+
+            bundled = plugins_res / f"{plugin.id}.exe"
+            if bundled.exists():
+                print(f"[PluginManager] Frozen: gebruik {bundled.name}")
+                return [str(bundled)], bundled.parent
+            print(f"[PluginManager] WAARSCHUWING: {bundled} niet gevonden in bundle")
+            return None, None
+
+        # --- Dev mode: gebruik geïnstalleerde kopie ---
         cwd = self._find_runtime_dir(plugin)
 
         if plugin.type == "web_server":
@@ -237,7 +254,6 @@ class PluginManager(QObject):
                 cmd = cmd.split()
             if not cmd:
                 return None, None
-            # Windows: 'npm' → 'npm.cmd'
             if cmd[0] == "npm" and os.name == "nt":
                 cmd = ["npm.cmd"] + cmd[1:]
             return cmd, cwd
