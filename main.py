@@ -37,7 +37,9 @@ try:
     from ui.tile import TileWidget, EmptyGridSlot, GridOverlay
     from ui.scanner_ui import ScannerTab
     from ui.app_ui import AppTab
+    from ui.plugin_tab import PluginTab
     from services.scanner import NetworkScannerWorker
+    from services.plugin_manager import PluginManager
     HAS_WINDOW_MANAGER = True
 except ImportError as e:
     print(f"DEBUG: First import failed: {e}")
@@ -901,6 +903,9 @@ class MultiViewerApp(QMainWindow):
             self.window_manager.embed_failed.connect(self.on_embed_failed)
             self.window_manager.start()
             logging.info("NativeWindowManager started")
+
+        # Initialize PluginManager
+        self.plugin_manager = PluginManager()
         
         self.navigation_context = 'grid'
         self.preset_action_mode = None 
@@ -1849,12 +1854,14 @@ class MultiViewerApp(QMainWindow):
         # --- SCANNER TAB ---
         self.tab_scanner = ScannerTab(self)
         self.tab_apps = AppTab(self)
+        self.tab_plugins = PluginTab(self)
         
         self.tabs_sidebar.addTab(self.tab_grids, "Grids")
         self.tabs_sidebar.addTab(self.tab_presets, "Presets")
         self.tabs_sidebar.addTab(self.tab_web, "WEB")
         self.tabs_sidebar.addTab(self.tab_scanner, "SCAN")
         self.tabs_sidebar.addTab(self.tab_apps, "APPS")
+        self.tabs_sidebar.addTab(self.tab_plugins, "PLUGINS")
         
         self.tabs_sidebar.currentChanged.connect(self.adjust_sidebar_height)
         sidebar_layout.addWidget(self.tabs_sidebar)
@@ -1989,7 +1996,11 @@ class MultiViewerApp(QMainWindow):
         if self.window_manager:
             self.window_manager.stop()
         
-        # 3. Stop de scanners en servers
+        # 3. Stop alle plugins
+        if hasattr(self, 'plugin_manager'):
+            self.plugin_manager.stop_all()
+
+        # 4. Stop de scanners en servers
         if hasattr(self, 'web_thread'):
             self.web_thread.terminate()
             self.web_thread.wait()
