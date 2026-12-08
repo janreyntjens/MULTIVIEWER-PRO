@@ -222,11 +222,12 @@ class PluginManager(QObject):
     def _build_launch_command(self, plugin: PluginInfo):
         """
         Bouw het launch commando op basis van plugin type.
+        Gebruikt de beste beschikbare runtime-directory (submodule of geïnstalleerde kopie).
 
         Returns:
             Tuple (cmd_list, cwd_path) of (None, None) bij mislukking.
         """
-        cwd = plugin.plugin_dir
+        cwd = self._find_runtime_dir(plugin)
 
         if plugin.type == "web_server":
             cmd = plugin.launch.get("command", [])
@@ -246,59 +247,110 @@ class PluginManager(QObject):
             if exe and (cwd / exe).exists():
                 return [str(cwd / exe)], cwd
             elif script and (cwd / script).exists():
-                return [self._ensure_plugin_env(plugin), str(cwd / script)], cwd
+                return [self._resolve_python(cwd), str(cwd / script)], cwd
 
         return None, None
 
-    def _ensure_plugin_env(self, plugin: PluginInfo) -> str:
+    def _find_runtime_dir(self, plugin: PluginInfo) -> Path:
         """
-        Zorgt dat een plugin een werkende Python-omgeving heeft.
-        1. Bestaande .venv gevonden → gebruik die.
-        2. Geen .venv maar requirements.txt aanwezig → maak .venv en installeer.
-        3. Geen requirements.txt → gebruik Multiviewer's Python als fallback.
+        Zoek de beste runtime-directory voor een plugin.
+        Prioriteit: submodule zelf → sibling-projectmappen in bovenliggende directories.
 
-        Returns:
-            Pad naar de juiste Python interpreter.
+        Voor native_app: directie met .venv wint.
+        Voor web_server: directory met node_modules wint.
         """
-        python = self._resolve_python(plugin.plugin_dir)
-        if python != sys.executable:
-            return python  # eigen .venv gevonden
+        # Gebruik altijd absolute paden zodat .parent correct omhoog gaat
+        plugin_dir_abs = plugin.plugin_dir.resolve()
 
-        req_file = plugin.plugin_dir / "requirements.txt"
-        if not req_file.exists():
-            return sys.executable
+        # Stap 1: gebruik submodule als die al een werkende omgeving heeft
+        if self._is_runnable(plugin, plugin_dir_abs):
+            return plugin_dir_abs
 
-        # Maak .venv aan en installeer requirements
-        venv_dir = plugin.plugin_dir / ".venv"
-        print(f"[PluginManager] Geen .venv gevonden voor '{plugin.name}', aanmaken...")
+        # Stap 2: zoek in bovenliggende mappen naar een andere directory
+        #   met dezelfde plugin.json id én een werkende omgeving
+        current = plugin_dir_abs
+        for _ in range(7):
+            current = current.parent
+            if current == current.parent:
+                break  # filesystem root bereikt
+            try:
+                for sibling in current.iterdir():
+                    if not sibling.is_dir() or sibling == plugin_dir_abs:
+                        continue
+                    manifest = sibling / "plugin.json"
+                    if not manifest.exists():
+                        continue
+                    try:
+                        with open(manifest, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                        if data.get("id") == plugin.id and self._is_runnable(plugin, sibling):
+                            print(f"[PluginManager] Gebruik geïnstalleerde kopie: {sibling}")
+                            return sibling
+                    except Exception:
+                        continue
+            except PermissionError:
+                continue
+
+        # Stap 3: fallback op submodule (zal mislukken als deps ontbreken)
+        print(f"[PluginManager] WAARSCHUWING: geen werkende omgeving voor '{plugin.name}'")
+        return plugin_dir_abs
+
+    def _is_runnable(self, plugin: PluginInfo, directory: Path) -> bool:
+        """Check of een directory een werkende runtime-omgeving heeft."""
+        if plugin.type == "native_app":
+            for python_path in [
+                directory / ".venv" / "Scripts" / "python.exe",  # Windows
+                directory / ".venv" / "bin" / "python",           # Unix
+            ]:
+                if not python_path.exists():
+                    continue
+                # Verifieer dat requirements ook daadwerkelijk geïnstalleerd zijn
+                req_file = directory / "requirements.txt"
+                if req_file.exists():
+                    return self._requirements_satisfied(python_path, req_file)
+                return True
+            return False
+        elif plugin.type == "web_server":
+            return (directory / "node_modules").exists()
+        return True
+
+    def _requirements_satisfied(self, python_path: Path, req_file: Path) -> bool:
+        """
+        Controleer snel of de eerste package uit requirements.txt aanwezig is
+        in de site-packages van het opgegeven Python-pad.
+        """
         try:
-            import venv as _venv
-            _venv.create(str(venv_dir), with_pip=True)
-            new_python = self._resolve_python(plugin.plugin_dir)
-            print(f"[PluginManager] Installeer dependencies: {req_file.name}")
-            subprocess.run(
-                [new_python, "-m", "pip", "install", "-r", str(req_file), "--quiet"],
-                check=True,
-                timeout=180,
-            )
-            print(f"[PluginManager] Dependencies gereed voor '{plugin.name}'")
-            return new_python
-        except Exception as e:
-            print(f"[PluginManager] Kon .venv niet aanmaken voor '{plugin.name}': {e}")
-            return sys.executable
+            lines = req_file.read_text(encoding="utf-8").splitlines()
+            packages = [
+                line.strip().split(">=")[0].split("==")[0].split("<")[0]
+                       .split("[")[0].lower().replace("-", "_")
+                for line in lines
+                if line.strip() and not line.startswith("#")
+            ]
+            if not packages:
+                return True
+
+            site_pkgs_candidates = [
+                python_path.parent.parent / "Lib" / "site-packages",   # Windows venv
+                python_path.parent.parent / "lib" / "site-packages",   # Unix venv
+            ]
+            for sp in site_pkgs_candidates:
+                if not sp.exists():
+                    continue
+                installed = {p.name.lower().split("-")[0] for p in sp.iterdir()}
+                return packages[0] in installed
+            return False
+        except Exception:
+            return True  # Bij twijfel: neem aan dat het OK is
 
     def _resolve_python(self, plugin_dir: Path) -> str:
-        """
-        Zoek de juiste Python-interpreter voor een plugin.
-        Gebruikt de plugin's eigen .venv als die bestaat, anders de huidige Python.
-        """
+        """Geeft de Python interpreter voor een plugin-directory terug."""
         candidates = [
             plugin_dir / ".venv" / "Scripts" / "python.exe",  # Windows
             plugin_dir / ".venv" / "bin" / "python",           # Unix
         ]
         for candidate in candidates:
             if candidate.exists():
-                print(f"[PluginManager] Gebruik plugin .venv: {candidate}")
                 return str(candidate)
         return sys.executable
 
