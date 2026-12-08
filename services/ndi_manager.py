@@ -87,7 +87,10 @@ class _NdiMjpegHandler(BaseHTTPRequestHandler):
 
 
 class NdiProxy:
-    """Ontvangt frames van een NDI bron via meegegeven source-object."""
+    """
+    Ontvangt frames van een NDI bron en serveert ze als MJPEG via HTTP.
+    Doet zijn eigen NDI discovery in een achtergrond-thread.
+    """
 
     def __init__(self, source_name, port):
         self.source_name = source_name
@@ -97,11 +100,9 @@ class NdiProxy:
         self._server = None
         self._receiver = None
         self._latest_jpeg = None
-        self._source_obj = None
         self._lock = threading.Lock()
 
-    def start(self, source_obj=None):
-        self._source_obj = source_obj
+    def start(self):
         proxy_self = self
 
         class Handler(_NdiMjpegHandler):
@@ -114,15 +115,34 @@ class NdiProxy:
     def _receive_loop(self):
         if not HAS_NDI:
             return
-        source = self._source_obj
-        if source is None:
-            print("[NdiProxy] Geen source-object voor " + self.source_name)
+
+        ndi.initialize()
+
+        # Eigen finder om de bron te zoeken (max 10 seconden)
+        finder = ndi.find_create_v2()
+        source = None
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and not self._stopping:
+            sources = ndi.find_get_current_sources(finder)
+            for s in sources:
+                if s.ndi_name == self.source_name:
+                    source = s
+                    break
+            if source:
+                break
+            time.sleep(0.5)
+
+        if not source or self._stopping:
+            print("[NdiProxy] Bron niet gevonden: " + self.source_name)
+            ndi.find_destroy(finder)
             return
 
+        # Connect VOOR find_destroy zodat source-object geldig blijft
         recv_desc = ndi.RecvCreateV3()
         recv_desc.color_format = ndi.RECV_COLOR_FORMAT_RGBX_RGBA
         self._receiver = ndi.recv_create_v3(recv_desc)
         ndi.recv_connect(self._receiver, source)
+        ndi.find_destroy(finder)  # Nu pas vernietigen
         print("[NdiProxy] Verbonden met " + self.source_name)
 
         while not self._stopping:
@@ -169,7 +189,6 @@ class NdiManager(QObject):
         super().__init__()
         self._proxies = {}
         self._sources = []
-        self._source_objects = {}
         self._finder = None
         self._initialized = False
 
@@ -193,7 +212,6 @@ class NdiManager(QObject):
 
             sources = ndi.find_get_current_sources(self._finder)
             names = [s.ndi_name for s in sources]
-            self._source_objects = {s.ndi_name: s for s in sources}
 
             if names != self._sources:
                 self._sources = names
@@ -208,15 +226,14 @@ class NdiManager(QObject):
         if source_name in self._proxies:
             return self._proxies[source_name].proxy_url
 
-        source_obj = self._source_objects.get(source_name)
         port = self._find_free_port()
         if port is None:
             return ""
 
         proxy = NdiProxy(source_name, port)
-        proxy.start(source_obj=source_obj)
+        proxy.start()  # Proxy doet zelf de discovery
         self._proxies[source_name] = proxy
-        print("[NdiManager] NDI proxy:", source_name, "->", proxy.proxy_url)
+        print("[NdiManager] NDI proxy gestart voor " + source_name)
         return proxy.proxy_url
 
     def stop_all(self):
