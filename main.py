@@ -908,15 +908,19 @@ class MultiViewerApp(QMainWindow):
         # Initialize PluginManager
         self.plugin_manager = PluginManager()
 
-        # Initialize StreamManager (RTSP → MJPEG proxies)
-        # Gebruik dezelfde ffmpeg als de tile recording feature
+        # Initialize StreamManager (RTSP -> MJPEG proxies)
+        # Zoek gebundelde ffmpeg (controleer of het bestand ook echt bestaat)
         import shutil as _shutil
-        _ffmpeg = (
-            _shutil.which("ffmpeg")
-            or resource_path("ffmpeg.exe")
-            or resource_path("_resources/ffmpeg.exe")
-        )
-        self.stream_manager = StreamManager(ffmpeg_path=_ffmpeg or "ffmpeg")
+        def _find_ffmpeg():
+            for candidate in [
+                _shutil.which("ffmpeg"),
+                resource_path("ffmpeg.exe"),
+                resource_path("_resources/ffmpeg.exe"),
+            ]:
+                if candidate and os.path.exists(candidate):
+                    return candidate
+            return "ffmpeg"
+        self.stream_manager = StreamManager(ffmpeg_path=_find_ffmpeg())
         
         self.navigation_context = 'grid'
         self.preset_action_mode = None 

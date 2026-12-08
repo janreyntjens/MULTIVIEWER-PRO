@@ -1556,12 +1556,17 @@ class TileWidget(QFrame):
 
     def open_live_url(self):
         import webbrowser
-        # Prefer live_url when available (matches webserver behavior)
         base_url = (self.data.get('url', '') or '').strip()
         live_url = (self.data.get('live_url', '') or '').strip()
         url = live_url if live_url else base_url
         if not url:
             return
+
+        # Voor RTSP tiles: open de proxy URL in de browser, niet het rtsp:// protocol
+        if url.lower().startswith("rtsp://"):
+            stream_mgr = getattr(self.parent_app, "stream_manager", None)
+            if stream_mgr:
+                url = stream_mgr.get_proxy_url(url)
 
         if url.startswith("native://"):
             try:
