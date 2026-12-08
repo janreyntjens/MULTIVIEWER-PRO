@@ -1,0 +1,6 @@
+[submodule "plugins/helios-tile-monitor"]
+	path = plugins/helios-tile-monitor
+	url = https://github.com/janreyntjens/Helios-Tile-Monitor.git
+[submodule "plugins/led-logger"]
+	path = plugins/led-logger
+	url = https://github.com/janreyntjens/LED-Logger.git
