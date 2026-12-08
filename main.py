@@ -40,6 +40,7 @@ try:
     from ui.plugin_tab import PluginTab
     from services.scanner import NetworkScannerWorker
     from services.plugin_manager import PluginManager
+    from services.stream_manager import StreamManager
     HAS_WINDOW_MANAGER = True
 except ImportError as e:
     print(f"DEBUG: First import failed: {e}")
@@ -906,6 +907,16 @@ class MultiViewerApp(QMainWindow):
 
         # Initialize PluginManager
         self.plugin_manager = PluginManager()
+
+        # Initialize StreamManager (RTSP → MJPEG proxies)
+        # Gebruik dezelfde ffmpeg als de tile recording feature
+        import shutil as _shutil
+        _ffmpeg = (
+            _shutil.which("ffmpeg")
+            or resource_path("ffmpeg.exe")
+            or resource_path("_resources/ffmpeg.exe")
+        )
+        self.stream_manager = StreamManager(ffmpeg_path=_ffmpeg or "ffmpeg")
         
         self.navigation_context = 'grid'
         self.preset_action_mode = None 
@@ -1999,6 +2010,10 @@ class MultiViewerApp(QMainWindow):
         # 3. Stop alle plugins
         if hasattr(self, 'plugin_manager'):
             self.plugin_manager.stop_all()
+
+        # 4. Stop alle stream proxies
+        if hasattr(self, 'stream_manager'):
+            self.stream_manager.stop_all()
 
         # 4. Stop de scanners en servers
         if hasattr(self, 'web_thread'):

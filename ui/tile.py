@@ -1045,9 +1045,17 @@ class TileWidget(QFrame):
             self.show_searching_state()
             self._start_native_watch(label, self.data.get('native_process', ''))
         
-        # ----- SCENARIO B: Browser URL (http://, https://, etc) -----
+        # ----- SCENARIO B: Browser URL (http://, https://, rtsp://, etc) -----
         elif url:
             self._stop_native_watch()
+
+            # RTSP stream: transparant omzetten via StreamManager → lokale MJPEG proxy
+            if url.lower().startswith("rtsp://"):
+                stream_mgr = getattr(self.parent_app, "stream_manager", None)
+                if stream_mgr:
+                    url = stream_mgr.get_proxy_url(url)
+                # Als stream_manager niet beschikbaar: url onveranderd laten (zal niet laden)
+
             # Show webview
             if hasattr(self, 'stack'):
                 self.stack.setCurrentIndex(0)  # Page 0: WebView
@@ -1055,7 +1063,7 @@ class TileWidget(QFrame):
                 self.scroll_area.hide()
             if hasattr(self, 'webview'):
                 self.webview.show()
-            
+
             url = self._normalize_web_url(url)
             
             try:
