@@ -71,17 +71,21 @@ class _NdiMjpegHandler(BaseHTTPRequestHandler):
         proxy = type(self).proxy
         if not proxy:
             return
+        # Placeholder: stuur zwarte JPEG zolang NDI nog niet verbonden is.
+        # Dit voorkomt dat de browser eindeloos wacht → geen grijs vlak meer.
+        placeholder = proxy.get_placeholder_jpeg()
         while not proxy._stopping:
             frame_bytes = proxy.get_frame_jpeg()
             if frame_bytes is None:
-                time.sleep(0.05)
-                continue
+                frame_bytes = placeholder  # Stuur placeholder i.p.v. niets
             try:
                 self.wfile.write(
                     b"--frame\r\n"
                     b"Content-Type: image/jpeg\r\n\r\n"
                     + frame_bytes + b"\r\n"
                 )
+                if proxy.get_frame_jpeg() is None:
+                    time.sleep(0.1)  # Trager pollen zolang geen echte frames
             except (BrokenPipeError, ConnectionResetError, OSError):
                 break
 
@@ -100,7 +104,22 @@ class NdiProxy:
         self._server = None
         self._receiver = None
         self._latest_jpeg = None
+        self._placeholder_jpeg = None
         self._lock = threading.Lock()
+        self._init_placeholder()
+
+    def _init_placeholder(self):
+        """Genereer een zwart placeholder JPEG voor tijdens het verbinden."""
+        try:
+            img = Image.new("RGB", (640, 360), color=(17, 17, 17))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=50)
+            self._placeholder_jpeg = buf.getvalue()
+        except Exception:
+            self._placeholder_jpeg = None
+
+    def get_placeholder_jpeg(self):
+        return self._placeholder_jpeg or b""
 
     def start(self):
         proxy_self = self
