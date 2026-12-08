@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QPoint, QRect, QMimeData
 from PySide6.QtGui import QDrag, QPixmap, QPainter, QColor
 
-from services.scanner import NetworkScannerWorker
+from services.scanner import NetworkScannerWorker, RTSP_BRANDS
 
 from ui.widgets import ScanListWidget
 
@@ -193,7 +193,7 @@ class ScannerTab(QWidget):
             self.worker.finished_signal.connect(self.on_scan_finished)
             self.worker.start()
 
-    def add_result(self, ip, title, url, port):
+    def add_result(self, ip, title, url, port, brand=""):
         item = QListWidgetItem()
         widget = QWidget()
         
@@ -223,6 +223,7 @@ class ScannerTab(QWidget):
         
         item.setData(Qt.UserRole, url)
         item.setData(Qt.UserRole + 1, title)
+        item.setData(Qt.UserRole + 2, brand)  # Cameramerk voor credential dialog
 
     def _parse_ports(self, text):
         if not text:
@@ -287,10 +288,13 @@ class ScannerTab(QWidget):
         count = 0
         for item in items:
             title = item.data(Qt.UserRole + 1)
-            connection_string = item.data(Qt.UserRole)
-            if connection_string:
-                self.parent_app.add_tile(connection_string, title)
-                count += 1
+            url = item.data(Qt.UserRole)
+            brand = item.data(Qt.UserRole + 2) or ""
+            if url:
+                url, title = self._resolve_rtsp_url(url, title, brand)
+                if url:
+                    self.parent_app.add_tile(url, title)
+                    count += 1
         self.parent_app.update_status(f"Added {count} sources to list")
 
     def add_all_sources(self):
@@ -301,10 +305,37 @@ class ScannerTab(QWidget):
             if item.flags() & Qt.ItemIsEnabled:
                 url = item.data(Qt.UserRole)
                 title = item.data(Qt.UserRole + 1)
+                brand = item.data(Qt.UserRole + 2) or ""
                 if url:
-                    self.parent_app.add_tile(url, title)
-                    added += 1
+                    url, title = self._resolve_rtsp_url(url, title, brand)
+                    if url:
+                        self.parent_app.add_tile(url, title)
+                        added += 1
         self.parent_app.update_status(f"Added {added} sources to list")
+
+    def _resolve_rtsp_url(self, url, title, brand):
+        """
+        Als de URL een kale RTSP URL is (geen credentials/pad), toon dan de
+        credential dialog. Geeft (url, title) terug, of (None, None) bij annuleren.
+        """
+        import re
+        if not url.lower().startswith("rtsp://"):
+            return url, title
+        # Kale URL = geen @ (geen credentials) of geen / na de poort
+        is_bare = not re.search(r"rtsp://[^@]+@", url)
+        if not is_bare:
+            return url, title  # Al geconfigureerd
+        # Toon credential dialog
+        from ui.rtsp_dialog import RtspCredentialDialog
+        from PySide6.QtWidgets import QDialog
+        import re as _re
+        m = _re.search(r"rtsp://(\d+\.\d+\.\d+\.\d+):?(\d*)", url)
+        ip = m.group(1) if m else ""
+        port = int(m.group(2)) if m and m.group(2) else 554
+        dlg = RtspCredentialDialog(ip, port, brand, title, parent=self)
+        if dlg.exec() == QDialog.Accepted:
+            return dlg.get_url(), dlg.get_label()
+        return None, None
 
     def populate_grid(self):
         targets = []
