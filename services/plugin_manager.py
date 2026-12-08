@@ -36,6 +36,8 @@ class PluginInfo:
         self.is_running: bool = False
         self.url: str = self.display.get("url", "")
         self.port: int = self.display.get("port", 0)
+        self.display_mode: str = self.display.get("mode", "web")  # "web" | "window"
+        self.hwnd: Optional[int] = None  # Voor window-modus: het HWND na embedding
 
     def get_icon_path(self) -> str:
         if self.icon:
@@ -51,8 +53,10 @@ class PluginInfo:
             "version": self.version,
             "description": self.description,
             "type": self.type,
+            "display_mode": self.display_mode,
             "url": self.url,
             "port": self.port,
+            "hwnd": self.hwnd,
             "is_running": self.is_running,
             "icon_path": self.get_icon_path(),
             "tile_label": self.multiviewer.get("tile_label", self.name),
@@ -138,19 +142,16 @@ class PluginManager(QObject):
     def start_plugin(self, plugin_id: str) -> bool:
         """
         Start een plugin.
-        Als de port al in gebruik is (plugin loopt al standalone), wordt dat herkend
-        en direct als 'running' gemarkeerd zonder een nieuw proces te starten.
-
-        Returns:
-            True als de plugin succesvol gestart of al actief is.
+        - web-modus:    wacht op port beschikbaar
+        - window-modus: wacht op zichtbaar venster van het proces, geeft HWND terug via plugin.hwnd
         """
         plugin = self._plugins.get(plugin_id)
         if not plugin:
             self.plugin_error.emit(plugin_id, "Onbekende plugin")
             return False
 
-        # Plugin loopt al (via eerder start_plugin of standalone gestart door gebruiker)
-        if plugin.port and self._is_port_open(plugin.port):
+        # Plugin loopt al via web-port
+        if plugin.display_mode == "web" and plugin.port and self._is_port_open(plugin.port):
             plugin.is_running = True
             self.plugin_started.emit(plugin_id)
             return True
@@ -161,7 +162,7 @@ class PluginManager(QObject):
                 self.plugin_error.emit(plugin_id, "Geen geldig launch commando gevonden in plugin.json")
                 return False
 
-            print(f"[PluginManager] Start '{plugin.name}': {' '.join(cmd)}")
+            print(f"[PluginManager] Start '{plugin.name}': {' '.join(str(c) for c in cmd)}")
             plugin.process = subprocess.Popen(
                 cmd,
                 cwd=str(cwd),
@@ -170,20 +171,27 @@ class PluginManager(QObject):
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
 
-            if plugin.port:
-                # Wacht tot de web server bereikbaar is (max 15s)
+            if plugin.display_mode == "window":
+                # Wacht op het venster van dit proces (max 20s)
+                hwnd = self._wait_for_window_by_pid(plugin.process.pid, timeout=20)
+                if hwnd:
+                    plugin.hwnd = hwnd
+                    plugin.is_running = True
+                    self.plugin_started.emit(plugin_id)
+                    return True
+                else:
+                    self.plugin_error.emit(plugin_id, f"Timeout: venster van '{plugin.name}' verscheen niet")
+                    return False
+
+            elif plugin.port:
                 if self._wait_for_port(plugin.port, timeout=15):
                     plugin.is_running = True
                     self.plugin_started.emit(plugin_id)
                     return True
                 else:
-                    self.plugin_error.emit(
-                        plugin_id,
-                        f"Timeout: port {plugin.port} niet bereikbaar na 15 seconden"
-                    )
+                    self.plugin_error.emit(plugin_id, f"Timeout: port {plugin.port} niet bereikbaar na 15s")
                     return False
             else:
-                # native_app zonder web UI: proces gestart, geen port check
                 plugin.is_running = True
                 self.plugin_started.emit(plugin_id)
                 return True
@@ -353,6 +361,49 @@ class PluginManager(QObject):
             if candidate.exists():
                 return str(candidate)
         return sys.executable
+
+    def _wait_for_window_by_pid(self, pid: int, timeout: int = 20) -> Optional[int]:
+        """
+        Wacht tot een zichtbaar top-level venster verschijnt voor het gegeven PID.
+        Negeert tool-windows en vensters zonder titel.
+
+        Returns:
+            HWND als gevonden, anders None.
+        """
+        try:
+            import win32gui
+            import win32process
+            import win32con
+        except ImportError:
+            print("[PluginManager] win32gui niet beschikbaar — window-modus werkt alleen op Windows")
+            return None
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            found: list[int] = []
+
+            def _cb(hwnd, _):
+                if not win32gui.IsWindowVisible(hwnd):
+                    return True
+                if not win32gui.GetWindowText(hwnd):
+                    return True
+                try:
+                    _, wpid = win32process.GetWindowThreadProcessId(hwnd)
+                    if wpid == pid:
+                        ex_style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+                        if not (ex_style & win32con.WS_EX_TOOLWINDOW):
+                            found.append(hwnd)
+                except Exception:
+                    pass
+                return True
+
+            win32gui.EnumWindows(_cb, None)
+            if found:
+                print(f"[PluginManager] Venster gevonden: HWND={found[0]}")
+                return found[0]
+            time.sleep(0.3)
+
+        return None
 
     def _is_port_open(self, port: int, host: str = "127.0.0.1") -> bool:
         """Controleer of een TCP-port bereikbaar is."""

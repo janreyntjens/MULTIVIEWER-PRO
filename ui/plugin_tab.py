@@ -190,9 +190,19 @@ class PluginTab(QWidget):
 
     def _on_plugin_ready(self, plugin_id: str):
         plugin = self.plugin_manager.get_plugin(plugin_id)
-        if plugin:
-            self.parent_app.add_tile(plugin.url, plugin.multiviewer.get("tile_label", plugin.name))
-            self.parent_app.update_status(f"Plugin '{plugin.name}' geopend als bron")
+        if not plugin:
+            return
+
+        label = plugin.multiviewer.get("tile_label", plugin.name)
+
+        if plugin.display_mode == "window" and plugin.hwnd:
+            # Embed het applicatievenster direct in een Multiviewer tile
+            self.parent_app.add_tile(f"native://{plugin.hwnd}", label, plugin.launch.get("script", ""))
+        else:
+            # Open als browser-tile (web_server of web-modus)
+            self.parent_app.add_tile(plugin.url, label)
+
+        self.parent_app.update_status(f"Plugin '{plugin.name}' geopend als bron")
         self._refresh_item(plugin_id)
 
     def _on_plugin_failed(self, plugin_id: str, message: str):
