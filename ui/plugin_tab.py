@@ -178,9 +178,23 @@ class PluginTab(QWidget):
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(2)
-        lbl = QLabel("📡  NDI Monitor")
-        lbl.setStyleSheet("color:#9b59b6; font-weight:bold; font-size:12px; border:none; background:transparent;")
-        layout.addWidget(lbl)
+
+        # Naam + versierij (zelfde structuur als plugin widgets)
+        top_row = QHBoxLayout()
+        lbl_name = QLabel("📡  NDI Monitor")
+        lbl_name.setStyleSheet("color:#fff; font-weight:bold; font-size:12px; border:none; background:transparent;")
+        lbl_ver = QLabel("Built-in")
+        lbl_ver.setStyleSheet("color:#666; font-size:10px; border:none; background:transparent;")
+        top_row.addWidget(lbl_name)
+        top_row.addStretch()
+        top_row.addWidget(lbl_ver)
+        layout.addLayout(top_row)
+
+        # Status rij (zelfde hoogte als andere plugins)
+        lbl_status = QLabel("● Ready")
+        lbl_status.setStyleSheet("color:#9b59b6; font-size:10px; border:none; background:transparent;")
+        layout.addWidget(lbl_status)
+
         return frame
 
     def _add_plugin_item(self, plugin_dict):
