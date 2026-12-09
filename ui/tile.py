@@ -1094,7 +1094,7 @@ class TileWidget(QFrame):
             elif url.lower().startswith("ndi://"):
                 source_name = url[6:]  # strip "ndi://"
                 if not source_name:
-                    # NDI Monitor placeholder - toon instructie
+                    # NDI Monitor placeholder
                     if hasattr(self, 'stack'):
                         self.stack.setCurrentIndex(0)
                     if hasattr(self, 'webview'):
@@ -1105,7 +1105,7 @@ class TileWidget(QFrame):
                             "<div style='font-size:40px; margin-bottom:12px;'>&#128225;</div>"
                             "<div style='font-size:13px; font-weight:bold;'>NDI Monitor</div>"
                             "<div style='font-size:11px; margin-top:8px; color:#555;'>"
-                            "Rechtermuisklik om een stream te kiezen</div>"
+                            "Right-click to select stream</div>"
                             "</div></body></html>", __import__('PySide6.QtCore', fromlist=['QUrl']).QUrl()
                         )
                     return
@@ -1775,7 +1775,14 @@ class TileWidget(QFrame):
             self.webview.reload()
 
     def _start_plugin_for_tile(self, plugin_id: str):
-        """Start een plugin async en update de tile URL zodra hij klaar is."""
+        """Start a plugin async and update the tile URL when ready."""
+        # NDI Monitor is a built-in capability, not an external plugin process
+        if plugin_id == "__ndi_monitor__":
+            self.data["url"] = "ndi://"
+            self.has_loaded_once = False
+            self.load_content()
+            return
+
         plugin_mgr = getattr(self.parent_app, "plugin_manager", None)
         if not plugin_mgr:
             return
@@ -1817,7 +1824,7 @@ class TileWidget(QFrame):
         ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
         if ndi_mgr:
             menu.addSeparator()
-            action_ndi = menu.addAction("📡 NDI Stream kiezen...")
+            action_ndi = menu.addAction("📡 Select NDI Stream...")
             action_ndi.triggered.connect(self._pick_ndi_source)
 
         menu.addSeparator()
@@ -1835,11 +1842,11 @@ class TileWidget(QFrame):
 
         sources = ndi_mgr.get_sources()
         dlg = QDialog(self)
-        dlg.setWindowTitle("NDI Stream kiezen")
+        dlg.setWindowTitle("Select NDI Stream")
         dlg.setFixedSize(380, 280)
         dlg.setStyleSheet("QDialog { background:#1a1a1a; color:#eee; } QLabel { color:#aaa; }")
         lay = QVBoxLayout(dlg)
-        lay.addWidget(QLabel("Beschikbare NDI bronnen op het netwerk:"))
+        lay.addWidget(QLabel("Available NDI sources on the network:"))
         lst = QListWidget()
         lst.setStyleSheet(
             "QListWidget { background:#111; border:1px solid #444; color:#eee; }"

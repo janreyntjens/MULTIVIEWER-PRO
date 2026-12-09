@@ -181,9 +181,6 @@ class PluginTab(QWidget):
         lbl = QLabel("📡  NDI Monitor")
         lbl.setStyleSheet("color:#9b59b6; font-weight:bold; font-size:12px; border:none; background:transparent;")
         layout.addWidget(lbl)
-        hint = QLabel("Drag to grid → right-click to select stream")
-        hint.setStyleSheet("color:#555; font-size:10px; border:none; background:transparent;")
-        layout.addWidget(hint)
         return frame
 
     def _add_plugin_item(self, plugin_dict):
