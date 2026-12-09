@@ -149,21 +149,42 @@ class _MjpegHandler(BaseHTTPRequestHandler):
         proxy = type(self).proxy
         if not proxy:
             return
-        placeholder = proxy.get_placeholder_jpeg()
+        # Lees FFmpeg bytes, zoek JPEG boundaries en stuur frames
+        buf = b""
+        sent_placeholder = False
         while not proxy._stopping:
-            frame_bytes = proxy.get_frame_jpeg()
-            if frame_bytes is None:
-                frame_bytes = placeholder
-            try:
-                self.wfile.write(
-                    b"--frame\r\n"
-                    b"Content-Type: image/jpeg\r\n\r\n"
-                    + frame_bytes + b"\r\n"
-                )
-                if proxy.get_frame_jpeg() is None:
-                    import time as _t; _t.sleep(0.1)
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                break
+            chunk = proxy.read_chunk(4096)
+            if chunk is None:
+                # FFmpeg verbindt nog — stuur placeholder (eenmalig)
+                if not sent_placeholder:
+                    ph = proxy.get_placeholder_jpeg()
+                    if ph:
+                        try:
+                            self.wfile.write(
+                                b"--frame\r\n"
+                                b"Content-Type: image/jpeg\r\n\r\n"
+                                + ph + b"\r\n"
+                            )
+                            sent_placeholder = True
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            break
+                import time as _t; _t.sleep(0.05)
+                continue
+            sent_placeholder = False
+            buf += chunk
+            start = buf.find(b"\xff\xd8")
+            end   = buf.find(b"\xff\xd9", start if start != -1 else 0)
+            if start != -1 and end != -1 and end > start:
+                frame = buf[start:end + 2]
+                buf   = buf[end + 2:]
+                try:
+                    self.wfile.write(
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n\r\n"
+                        + frame + b"\r\n"
+                    )
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    break
 
     def _handle_ptz(self):
         """Verwerk PTZ commando en stuur door naar camera."""
