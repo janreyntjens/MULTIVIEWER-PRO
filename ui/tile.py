@@ -1851,12 +1851,13 @@ class TileWidget(QFrame):
                 item.setData(Qt.UserRole, name)
                 lst.addItem(item)
         else:
-            lst.addItem(QListWidgetItem("Geen NDI bronnen gevonden..."))
+            lst.addItem(QListWidgetItem("No NDI sources found..."))
         lay.addWidget(lst)
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         btns.setStyleSheet("QPushButton { background:#222; color:#eee; border:1px solid #444; padding:5px 15px; border-radius:3px; }")
         btns.accepted.connect(dlg.accept)
         btns.rejected.connect(dlg.reject)
+        lst.itemDoubleClicked.connect(lambda _: dlg.accept())  # Dubbelklik = select
         lay.addWidget(btns)
 
         if dlg.exec() == QDialog.DialogCode.Accepted:

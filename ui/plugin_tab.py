@@ -113,10 +113,6 @@ class PluginTab(QWidget):
         btn_refresh.clicked.connect(self.plugin_manager.discover)
         layout.addWidget(btn_refresh)
 
-        hint = QLabel("⟵ Sleep naar het grid")
-        hint.setStyleSheet("color:#555; font-size:10px; margin-bottom:2px;")
-        layout.addWidget(hint)
-
         # PluginDragListWidget: items zijn draggable naar het grid
         self.list_plugins = PluginDragListWidget()
         self.list_plugins.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -130,40 +126,10 @@ class PluginTab(QWidget):
         """)
         layout.addWidget(self.list_plugins, 1)
 
-        # ----- NDI Sources sectie -----
-        from services.ndi_manager import ndi_available
-        if ndi_available():
-            sep = QLabel("NDI Sources:")
-            sep.setStyleSheet("color:#eee; font-weight:bold; margin-top:8px; border-top:1px solid #333; padding-top:8px;")
-            layout.addWidget(sep)
-
-            hint_ndi = QLabel("⟵ Sleep naar het grid")
-            hint_ndi.setStyleSheet("color:#555; font-size:10px; margin-bottom:2px;")
-            layout.addWidget(hint_ndi)
-
-            # ScanListWidget: ingebouwde drag support
-            self.list_ndi = ScanListWidget()
-            self.list_ndi.setMaximumHeight(160)
-            self.list_ndi.setStyleSheet("""
-                QListWidget { background:rgba(0,0,0,0.3); border:1px solid #333; border-radius:4px; outline:0; }
-                QListWidget::item { background:#1a1a1a; border-radius:3px; margin:2px 0; border:1px solid #2a2a2a; padding:6px 10px; color:#eee; }
-                QListWidget::item:hover { border-color:#9b59b6; background:#222; }
-                QListWidget::item:selected { background:#2a1a3a; border:1px solid #9b59b6; }
-            """)
-            layout.addWidget(self.list_ndi)
-        else:
-            lbl = QLabel("NDI niet beschikbaar (pip install ndi-python)")
-            lbl.setStyleSheet("color:#555; font-size:11px; margin-top:5px;")
-            layout.addWidget(lbl)
-
     def _connect_signals(self):
         self.plugin_manager.plugins_discovered.connect(self._populate_list)
         self.plugin_manager.plugin_started.connect(self._refresh_item)
         self.plugin_manager.plugin_stopped.connect(self._refresh_item)
-        # NDI bronnen verbinden als beschikbaar
-        ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
-        if ndi_mgr:
-            ndi_mgr.sources_updated.connect(self._update_ndi_list)
 
     # ------------------------------------------------------------------
     # Lijst populeren
@@ -206,15 +172,13 @@ class PluginTab(QWidget):
 
         frame = QFrame()
         frame.setStyleSheet("""
-            QFrame {
-                background: #1a1a1a; border-radius: 4px; border: 1px solid #2a2a2a;
-            }
+            QFrame { background: #1a1a1a; border-radius: 4px; border: 1px solid #2a2a2a; }
         """)
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(4)
+        layout.setSpacing(2)
 
-        # Bovenste rij: icoon + naam + versie
+        # Naam + versie
         top_row = QHBoxLayout()
         icon = "🌐" if plugin_dict["type"] == "web_server" else "🖥"
         lbl_name = QLabel(f"{icon}  {plugin_dict['name']}")
@@ -226,33 +190,14 @@ class PluginTab(QWidget):
         top_row.addWidget(lbl_ver)
         layout.addLayout(top_row)
 
-        # Onderste rij: status dot + knop
-        bot_row = QHBoxLayout()
+        # Status (English)
         status_color = "#00ff88" if is_running else "#555"
-        status_text = "Actief" if is_running else "Gestopt"
+        status_text = "Active" if is_running else "Stopped"
         lbl_status = QLabel(f"● {status_text}")
         lbl_status.setStyleSheet(
             f"color:{status_color}; font-size:10px; border:none; background:transparent;"
         )
-
-        btn = QPushButton("+ Open in Multiviewer")
-        btn.setFixedHeight(26)
-        btn.setStyleSheet("""
-            QPushButton {
-                background:#1f3a4d; color:#00d5ff;
-                border:1px solid #00d5ff; border-radius:3px;
-                font-size:11px; font-weight:bold; padding:0 8px;
-            }
-            QPushButton:hover { background:#005bb5; color:white; }
-            QPushButton:pressed { background:#004a99; }
-            QPushButton:disabled { background:#111; color:#444; border-color:#333; }
-        """)
-        btn.clicked.connect(lambda _, pid=plugin_id: self._open_plugin(pid))
-
-        bot_row.addWidget(lbl_status)
-        bot_row.addStretch()
-        bot_row.addWidget(btn)
-        layout.addLayout(bot_row)
+        layout.addWidget(lbl_status)
 
         return frame
 
