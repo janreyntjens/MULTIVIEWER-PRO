@@ -1,19 +1,64 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, 
-    QProgressBar, QListWidget, QListWidgetItem, QAbstractItemView
+    QProgressBar, QListWidget, QListWidgetItem, QAbstractItemView, QComboBox
 )
 from PySide6.QtCore import Qt, QPoint, QRect, QMimeData
 from PySide6.QtGui import QDrag, QPixmap, QPainter, QColor
+from PySide6.QtNetwork import QNetworkInterface, QHostAddress
 
 from services.scanner import NetworkScannerWorker, RTSP_BRANDS
-
 from ui.widgets import ScanListWidget
+
+
+def _detect_network_interfaces():
+    """
+    Detecteer alle actieve IPv4 netwerkadapters en bereken hun scan-range.
+    Returns: lijst van (display_label, ip_range_str) tuples
+    """
+    import ipaddress
+    result = []
+    for iface in QNetworkInterface.allInterfaces():
+        flags = iface.flags()
+        if not (flags & QNetworkInterface.InterfaceFlag.IsUp):
+            continue
+        if not (flags & QNetworkInterface.InterfaceFlag.IsRunning):
+            continue
+        if flags & QNetworkInterface.InterfaceFlag.IsLoopBack:
+            continue
+        for entry in iface.addressEntries():
+            ip = entry.ip()
+            if ip.protocol() != QHostAddress.IPv4Protocol:
+                continue
+            ip_str = ip.toString()
+            if ip_str.startswith("127.") or ip_str.startswith("169.254."):
+                continue
+            netmask = entry.netmask().toString()
+            try:
+                network = ipaddress.IPv4Network(f"{ip_str}/{netmask}", strict=False)
+                hosts = list(network.hosts())
+                if len(hosts) < 2:
+                    continue
+                base  = ".".join(ip_str.split(".")[:3])
+                start = int(str(hosts[0]).split(".")[-1])
+                end   = int(str(hosts[-1]).split(".")[-1])
+                range_str   = f"{base}.{start}-{end}"
+                display_name = iface.humanReadableName()
+                # Verkorte naam (eerste 25 tekens)
+                if len(display_name) > 25:
+                    display_name = display_name[:22] + "..."
+                label = f"{ip_str}  -  {display_name}"
+                result.append((label, range_str))
+            except Exception:
+                pass
+    return result
+
 
 class ScannerTab(QWidget):
     def __init__(self, parent_app):
         super().__init__()
         self.parent_app = parent_app
         self.worker = None
+        self._current_range = ""
         self.init_ui()
 
     def init_ui(self):
@@ -21,28 +66,39 @@ class ScannerTab(QWidget):
         layout.setContentsMargins(5, 10, 5, 5)
         layout.setSpacing(10)
 
-        # 1. Top Section: Input + Scan Button
+        # 1. Adapter selectie
         top_container = QWidget()
         top_layout = QVBoxLayout(top_container)
         top_layout.setContentsMargins(0, 0, 0, 0)
         top_layout.setSpacing(5)
 
-        lbl = QLabel("Network Range:")
+        lbl = QLabel("Network Adapter:")
         lbl.setStyleSheet("color: #aaa; font-size: 11px; font-weight: bold;")
         top_layout.addWidget(lbl)
 
-        input_row = QHBoxLayout()
-        input_row.setSpacing(5)
-        input_row.setContentsMargins(0, 0, 0, 0)
+        adapter_row = QHBoxLayout()
+        adapter_row.setSpacing(5)
+        adapter_row.setContentsMargins(0, 0, 0, 0)
 
-        local_ip = self.parent_app.get_local_ip()
-        base_range = ".".join(local_ip.split('.')[:3]) + ".1-254"
+        self.cmb_adapter = QComboBox()
+        self.cmb_adapter.setFixedHeight(32)
+        self.cmb_adapter.setStyleSheet("""
+            QComboBox { background:#111; color:#00ff00; border:1px solid #444; padding:4px 8px; border-radius:4px; }
+            QComboBox:focus { border-color:#00d5ff; }
+            QComboBox::drop-down { border:none; width:20px; }
+            QComboBox QAbstractItemView { background:#111; color:#eee; selection-background-color:#1f3a4d; }
+        """)
+        self.cmb_adapter.currentIndexChanged.connect(self._on_adapter_changed)
 
-        self.inp_range = QLineEdit(base_range)
-        self.inp_range.setFixedHeight(32)
-        self.inp_range.setPlaceholderText("e.g. 192.168.1.1-254")
-        self.inp_range.setStyleSheet("background: #000; color: #00ff00; border: 1px solid #444; padding: 4px; border-radius: 4px;")
-        
+        btn_refresh_adapters = QPushButton("⟳")
+        btn_refresh_adapters.setFixedSize(32, 32)
+        btn_refresh_adapters.setToolTip("Refresh adapters")
+        btn_refresh_adapters.setStyleSheet("""
+            QPushButton { background:#1a1a1a; color:#aaa; border:1px solid #333; border-radius:4px; font-size:14px; }
+            QPushButton:hover { color:#fff; border-color:#00d5ff; }
+        """)
+        btn_refresh_adapters.clicked.connect(self._populate_adapters)
+
         self.btn_scan = QPushButton("SCAN")
         self.btn_scan.setFixedSize(60, 32)
         self.btn_scan.setStyleSheet("""
@@ -52,9 +108,15 @@ class ScannerTab(QWidget):
         """)
         self.btn_scan.clicked.connect(self.toggle_scan)
 
-        input_row.addWidget(self.inp_range)
-        input_row.addWidget(self.btn_scan)
-        top_layout.addLayout(input_row)
+        adapter_row.addWidget(self.cmb_adapter, 1)
+        adapter_row.addWidget(btn_refresh_adapters)
+        adapter_row.addWidget(self.btn_scan)
+        top_layout.addLayout(adapter_row)
+
+        # Range label (informatief)
+        self.lbl_range = QLabel("")
+        self.lbl_range.setStyleSheet("color:#555; font-size:10px; font-family:Consolas,monospace;")
+        top_layout.addWidget(self.lbl_range)
 
         lbl_ports = QLabel("Ports:")
         lbl_ports.setStyleSheet("color: #888; font-size: 10px; font-weight: bold;")
@@ -162,7 +224,37 @@ class ScannerTab(QWidget):
         bot_layout.addLayout(hbox_bot)
 
         layout.addLayout(bot_layout)
-        layout.addStretch() # Duwt alles netjes naar boven
+        layout.addStretch()
+
+        # Adapters laden bij startup
+        self._populate_adapters()
+
+    def _populate_adapters(self):
+        """Detecteer netwerkadapters en vul de dropdown."""
+        self.cmb_adapter.blockSignals(True)
+        self.cmb_adapter.clear()
+        self._adapter_ranges = []
+
+        interfaces = _detect_network_interfaces()
+        if interfaces:
+            for label, range_str in interfaces:
+                self.cmb_adapter.addItem(label)
+                self._adapter_ranges.append(range_str)
+            self.cmb_adapter.setCurrentIndex(0)
+            self._current_range = self._adapter_ranges[0]
+            self.lbl_range.setText(f"Range: {self._current_range}")
+        else:
+            self.cmb_adapter.addItem("No adapters found")
+            self._adapter_ranges.append("")
+            self._current_range = ""
+            self.lbl_range.setText("")
+
+        self.cmb_adapter.blockSignals(False)
+
+    def _on_adapter_changed(self, index):
+        if 0 <= index < len(self._adapter_ranges):
+            self._current_range = self._adapter_ranges[index]
+            self.lbl_range.setText(f"Range: {self._current_range}" if self._current_range else "")
 
     def toggle_scan(self):
         if self.worker and self.worker.isRunning():
@@ -176,6 +268,8 @@ class ScannerTab(QWidget):
             """)
             self.progress.hide()
         else:
+            if not self._current_range:
+                return
             self.list_results.clear()
             self.progress.setValue(0)
             self.progress.show()
@@ -185,9 +279,8 @@ class ScannerTab(QWidget):
                 QPushButton:hover { background-color: rgba(255,80,80,40); border: 1px solid rgba(255,80,80,100); }
                 QPushButton:pressed { background-color: rgba(255,80,80,55); }
             """)
-            ip_range = self.inp_range.text().strip()
             ports = self._get_selected_ports()
-            self.worker = NetworkScannerWorker(ip_range, ports=ports)
+            self.worker = NetworkScannerWorker(self._current_range, ports=ports)
             self.worker.found_signal.connect(self.add_result)
             self.worker.progress_signal.connect(self.progress.setValue)
             self.worker.finished_signal.connect(self.on_scan_finished)
