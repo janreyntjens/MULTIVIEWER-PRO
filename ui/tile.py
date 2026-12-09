@@ -1720,14 +1720,31 @@ class TileWidget(QFrame):
         new_url = self._switch_rtsp_quality(old_url)
         if new_url == old_url:
             return
-        # Stop oude proxy, start nieuwe
+
         stream_mgr = getattr(self.parent_app, "stream_manager", None)
+
+        # Stop oude proxy eerst
         if stream_mgr:
             stream_mgr.stop_proxy(old_url)
+
+        # Update URL en knop
         self.data['url'] = new_url
         self._update_rtsp_quality_btn()
-        self.has_loaded_once = False
-        self.load_content()
+
+        # Start nieuwe proxy en laad in webview
+        if stream_mgr and hasattr(self, 'webview'):
+            proxy_url = stream_mgr.get_proxy_url(new_url)
+            # Cache-busting: voorkomt dat QWebEngineView denkt het dezelfde URL is
+            import time as _time
+            bust_url = f"{proxy_url}?q={int(_time.time())}"
+            from PySide6.QtCore import QUrl
+            # Eerst blank laden, dan nieuwe stream
+            self.webview.setUrl(QUrl("about:blank"))
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(100, lambda: self.webview.setUrl(QUrl(proxy_url)))
+        else:
+            self.has_loaded_once = False
+            self.load_content()
 
     def open_live_url(self):
         import webbrowser
