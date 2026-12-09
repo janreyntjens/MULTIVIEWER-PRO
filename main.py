@@ -2967,6 +2967,21 @@ class MultiViewerApp(QMainWindow):
             if isinstance(url, bool):
                 url = ""
 
+            # Bare RTSP URL (geen credentials/pad) → toon credential dialog
+            import re as _re
+            if url and url.lower().startswith("rtsp://") and not _re.search(r"rtsp://[^@]+@", url):
+                from ui.rtsp_dialog import RtspCredentialDialog
+                from PySide6.QtWidgets import QDialog
+                m = _re.search(r"rtsp://(\d+\.\d+\.\d+\.\d+):?(\d*)", url)
+                ip    = m.group(1) if m else ""
+                port  = int(m.group(2)) if m and m.group(2) else 554
+                dlg = RtspCredentialDialog(ip, port, "unknown", label, parent=self)
+                if dlg.exec() == QDialog.DialogCode.Accepted:
+                    url   = dlg.get_url()
+                    label = dlg.get_label()
+                else:
+                    return  # Gebruiker annuleerde
+
             self.cfg['tiles'].append({ 
                 "label": label, 
                 "url": url, 

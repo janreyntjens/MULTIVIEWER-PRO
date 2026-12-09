@@ -32,7 +32,7 @@ _VIEWER_HTML = b"""<!DOCTYPE html>
   <img id="stream" src="/stream"
        onload="this.style.display='block';document.getElementById('msg').style.display='none';"
        onerror="setTimeout(()=>{ this.src='/stream?t='+Date.now(); },2000);">
-  <div id="msg">&#9654; Verbinden met stream...</div>
+  <div id="msg">&#9654; Connecting to stream...</div>
 </body></html>"""
 
 
@@ -205,3 +205,4 @@ class StreamManager(QObject):
                 except OSError:
                     continue
         return None
+
