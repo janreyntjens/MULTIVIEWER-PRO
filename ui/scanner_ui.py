@@ -292,22 +292,41 @@ class ScannerTab(QWidget):
         
         l = QHBoxLayout(widget)
         l.setContentsMargins(10, 8, 10, 8) 
-        l.setSpacing(10)
-        
-        lbl_title = QLabel(title)
+        l.setSpacing(8)
+
+        # Simpelere titel: voor RTSP toon alleen "Camera" i.p.v. "Dahua Camera" (merk zit al in badge)
+        display_title = title
+        if brand and brand != "unknown" and title.endswith(" Camera"):
+            display_title = "Camera"
+
+        lbl_title = QLabel(display_title)
         lbl_title.setStyleSheet("color: #fff; font-weight: bold; font-size: 13px; border: none; background: transparent;")
         
         scheme = self._get_scheme_label(url, port)
         lbl_tag = QLabel(scheme)
         lbl_tag.setStyleSheet("color: #ffcc00; font-weight: bold; font-size: 11px; border: 1px solid #5a4a00; background: #1a1400; padding: 1px 6px; border-radius: 3px;")
 
+        l.addWidget(lbl_title)
+        l.addWidget(lbl_tag)
+
+        # Merk badge voor RTSP devices
+        if brand and port == 554:
+            from services.scanner import RTSP_BRANDS
+            brand_info = RTSP_BRANDS.get(brand, RTSP_BRANDS["unknown"])
+            brand_label = brand_info["label"]
+            if brand == "unknown":
+                badge_style = "color:#888; font-size:11px; border:1px solid #333; background:#111; padding:1px 6px; border-radius:3px; font-weight:bold;"
+            else:
+                badge_style = "color:#ff9500; font-size:11px; border:1px solid #5a3a00; background:#1a1000; padding:1px 6px; border-radius:3px; font-weight:bold;"
+            lbl_brand = QLabel(brand_label)
+            lbl_brand.setStyleSheet(badge_style)
+            l.addWidget(lbl_brand)
+
         lbl_ip = QLabel(f"{ip}:{port}")
         lbl_ip.setStyleSheet("color: #00d5ff; font-family: Consolas, monospace; font-size: 12px; border: none; background: transparent;")
         lbl_ip.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        
-        l.addWidget(lbl_title)
-        l.addWidget(lbl_tag)
-        l.addStretch() 
+
+        l.addStretch()
         l.addWidget(lbl_ip)
         
         item.setSizeHint(widget.sizeHint())
@@ -316,7 +335,7 @@ class ScannerTab(QWidget):
         
         item.setData(Qt.UserRole, url)
         item.setData(Qt.UserRole + 1, title)
-        item.setData(Qt.UserRole + 2, brand)  # Cameramerk voor credential dialog
+        item.setData(Qt.UserRole + 2, brand)
 
     def _parse_ports(self, text):
         if not text:
