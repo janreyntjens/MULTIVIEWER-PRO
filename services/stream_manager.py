@@ -81,19 +81,40 @@ _VIEWER_HTML = b"""<!DOCTYPE html>
     }
     document.addEventListener('mousemove', showOverlay);
     document.addEventListener('mouseleave', ()=>{ clearTimeout(hideTimer); hideOverlay(); stopPtz(); });
+    // Zoom/Focus/Iris: pulse mode (auto-stop na 150ms voor nauwkeurige controle)
+    const PULSE_CODES = ['ZoomTele','ZoomWide','FocusFar','FocusNear','IrisOpen','IrisClose'];
+    let pulseTimer = null;
+
     document.querySelectorAll('.pb[data-code]').forEach(btn=>{
       btn.addEventListener('mousedown', e=>{
         activeCode = btn.dataset.code;
-        fetch('/ptz?action=start&code='+activeCode).catch(()=>{});
         clearTimeout(hideTimer);
+        if(PULSE_CODES.includes(activeCode)){
+          // Pulse: start, automatisch stop na 150ms
+          fetch('/ptz?action=start&code='+activeCode).catch(()=>{});
+          clearTimeout(pulseTimer);
+          pulseTimer = setTimeout(()=>{
+            fetch('/ptz?action=stop&code='+activeCode).catch(()=>{});
+            activeCode = null;
+            hideTimer = setTimeout(hideOverlay, 2000);
+          }, 150);
+        } else {
+          // Pan/Tilt: continu zolang ingedrukt
+          fetch('/ptz?action=start&code='+activeCode).catch(()=>{});
+        }
         e.preventDefault();
       });
-      btn.addEventListener('mouseup', ()=>stopPtz());
-      btn.addEventListener('mouseleave', ()=>{ if(activeCode===btn.dataset.code) stopPtz(); });
+      btn.addEventListener('mouseup', ()=>{
+        if(!PULSE_CODES.includes(btn.dataset.code)) stopPtz();
+      });
+      btn.addEventListener('mouseleave', ()=>{
+        if(!PULSE_CODES.includes(btn.dataset.code) && activeCode===btn.dataset.code) stopPtz();
+      });
     });
     document.addEventListener('mouseup', ()=>stopPtz());
     function stopPtz(){
       if(!activeCode) return;
+      clearTimeout(pulseTimer);
       fetch('/ptz?action=stop&code='+activeCode).catch(()=>{});
       activeCode = null;
       hideTimer = setTimeout(hideOverlay, 2000);
@@ -298,3 +319,4 @@ class StreamManager(QObject):
                 try: s.bind(("127.0.0.1", port)); return port
                 except OSError: continue
         return None
+
