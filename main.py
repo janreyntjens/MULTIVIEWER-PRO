@@ -2962,25 +2962,38 @@ class MultiViewerApp(QMainWindow):
             else:
                 self.schedule_native_refresh()
 
-    def add_tile(self, url="", label="New Browser", native_process=""):
+    def add_tile(self, url="", label="New Browser", native_process="", _skip_rtsp_dialog=False):
         try:
             if isinstance(url, bool):
                 url = ""
 
-            # Bare RTSP URL (geen credentials/pad) → toon credential dialog
+            # Bare RTSP URL → toon credential dialog NA de drag (via QTimer om drag-conflict te vermijden)
             import re as _re
-            if url and url.lower().startswith("rtsp://") and not _re.search(r"rtsp://[^@]+@", url):
-                from ui.rtsp_dialog import RtspCredentialDialog
-                from PySide6.QtWidgets import QDialog
+            if (not _skip_rtsp_dialog
+                    and url
+                    and url.lower().startswith("rtsp://")
+                    and not _re.search(r"rtsp://[^@]+@", url)):
                 m = _re.search(r"rtsp://(\d+\.\d+\.\d+\.\d+):?(\d*)", url)
                 ip    = m.group(1) if m else ""
                 port  = int(m.group(2)) if m and m.group(2) else 554
-                dlg = RtspCredentialDialog(ip, port, "unknown", label, parent=self)
-                if dlg.exec() == QDialog.DialogCode.Accepted:
-                    url   = dlg.get_url()
-                    label = dlg.get_label()
-                else:
-                    return  # Gebruiker annuleerde
+                orig_url, orig_label = url, label
+                parent_app = self
+
+                def _show_rtsp_dialog():
+                    try:
+                        from ui.rtsp_dialog import RtspCredentialDialog
+                        from PySide6.QtWidgets import QDialog
+                        dlg = RtspCredentialDialog(ip, port, "unknown", orig_label, parent=parent_app)
+                        dlg.raise_()
+                        dlg.activateWindow()
+                        if dlg.exec() == QDialog.DialogCode.Accepted:
+                            parent_app.add_tile(dlg.get_url(), dlg.get_label(), _skip_rtsp_dialog=True)
+                    except Exception as e:
+                        print(f"[RTSP Dialog] Error: {e}")
+
+                from PySide6.QtCore import QTimer
+                QTimer.singleShot(50, _show_rtsp_dialog)
+                return  # Voorlopig niets toevoegen — dialog doet het async
 
             self.cfg['tiles'].append({ 
                 "label": label, 
