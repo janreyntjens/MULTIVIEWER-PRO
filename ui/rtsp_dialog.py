@@ -30,7 +30,7 @@ class RtspCredentialDialog(QDialog):
         self.brand = brand if brand in RTSP_BRANDS else "unknown"
         self._label = title
 
-        self.setWindowTitle("RTSP Camera Instellen")
+        self.setWindowTitle("RTSP Camera Setup")
         self.setFixedWidth(460)
         self.setStyleSheet("""
             QDialog  { background: #1a1a1a; color: #eee; }
@@ -57,9 +57,9 @@ class RtspCredentialDialog(QDialog):
         lbl_ip.setStyleSheet("color:#00d5ff; font-size:13px;")
         lay.addWidget(lbl_ip)
 
-        # Merk
+        # Brand
         row_brand = QHBoxLayout()
-        row_brand.addWidget(QLabel("Cameramerk:"))
+        row_brand.addWidget(QLabel("Brand:                "))
         self.cmb_brand = QComboBox()
         for key, info in RTSP_BRANDS.items():
             self.cmb_brand.addItem(info["label"], key)
@@ -70,17 +70,17 @@ class RtspCredentialDialog(QDialog):
         row_brand.addWidget(self.cmb_brand, 1)
         lay.addLayout(row_brand)
 
-        # Naam (aanpasbaar label voor de tile)
+        # Name
         row_name = QHBoxLayout()
-        row_name.addWidget(QLabel("Naam:              "))
+        row_name.addWidget(QLabel("Name:                "))
         self.inp_name = QLineEdit(self._label)
-        self.inp_name.setPlaceholderText("bijv. STAGE LEFT, CAM 1")
+        self.inp_name.setPlaceholderText("e.g. STAGE LEFT, CAM 1")
         row_name.addWidget(self.inp_name, 1)
         lay.addLayout(row_name)
 
         # Credentials
         row_user = QHBoxLayout()
-        row_user.addWidget(QLabel("Gebruikersnaam:"))
+        row_user.addWidget(QLabel("Username:          "))
         self.inp_user = QLineEdit()
         self.inp_user.setPlaceholderText("admin")
         self.inp_user.textChanged.connect(self._update_preview)
@@ -88,19 +88,20 @@ class RtspCredentialDialog(QDialog):
         lay.addLayout(row_user)
 
         row_pass = QHBoxLayout()
-        row_pass.addWidget(QLabel("Wachtwoord:      "))
+        row_pass.addWidget(QLabel("Password:           "))
         self.inp_pass = QLineEdit()
         self.inp_pass.setEchoMode(QLineEdit.EchoMode.Password)
-        self.inp_pass.setPlaceholderText("wachtwoord")
+        self.inp_pass.setPlaceholderText("password")
         self.inp_pass.textChanged.connect(self._update_preview)
+        self.inp_pass.returnPressed.connect(self.accept)  # Enter = Add
         row_pass.addWidget(self.inp_pass, 1)
         lay.addLayout(row_pass)
 
-        # Stream kwaliteit (main/sub)
+        # Quality
         row_qual = QHBoxLayout()
-        row_qual.addWidget(QLabel("Kwaliteit:          "))
+        row_qual.addWidget(QLabel("Quality:               "))
         self.cmb_qual = QComboBox()
-        self.cmb_qual.addItems(["Main stream (hoge kwaliteit)", "Sub stream (lagere kwaliteit)"])
+        self.cmb_qual.addItems(["Main stream (high quality)", "Sub stream (lower quality)"])
         self.cmb_qual.currentIndexChanged.connect(self._update_preview)
         row_qual.addWidget(self.cmb_qual, 1)
         lay.addLayout(row_qual)
@@ -123,13 +124,14 @@ class RtspCredentialDialog(QDialog):
         # Buttons
         btn_row = QHBoxLayout()
         btn_row.addStretch()
-        btn_cancel = QPushButton("Annuleren")
+        btn_cancel = QPushButton("Cancel")
         btn_cancel.setStyleSheet(
             "QPushButton { background:#222; color:#aaa; border:1px solid #444; padding:8px 20px; border-radius:4px; }"
             "QPushButton:hover { background:#333; color:#fff; }"
         )
         btn_cancel.clicked.connect(self.reject)
-        btn_ok = QPushButton("Toevoegen")
+        btn_ok = QPushButton("Add")
+        btn_ok.setDefault(True)  # Enter triggert deze knop
         btn_ok.setStyleSheet(
             "QPushButton { background:#1f3a4d; color:#00d5ff; border:1px solid #00d5ff; padding:8px 20px; border-radius:4px; font-weight:bold; }"
             "QPushButton:hover { background:#005bb5; color:white; }"
