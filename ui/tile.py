@@ -90,6 +90,43 @@ class CustomWebPage(QWebEnginePage):
         """Suppress console messages"""
         pass
 
+
+def _place_new_url_on_grid(app, url, title, slot_id):
+    """
+    Voeg een nieuwe source toe aan het grid.
+    Voor bare RTSP URLs: toon credential dialog via QTimer (na drag-afronding).
+    Voor alle andere URLs: direct toevoegen.
+    """
+    import re as _re
+    if url and url.lower().startswith("rtsp://") and not _re.search(r"rtsp://[^@]+@", url):
+        m = _re.search(r"rtsp://(\d+\.\d+\.\d+\.\d+):?(\d*)", url)
+        ip   = m.group(1) if m else ""
+        port = int(m.group(2)) if m and m.group(2) else 554
+
+        def _show():
+            try:
+                from ui.rtsp_dialog import RtspCredentialDialog
+                from PySide6.QtWidgets import QDialog
+                dlg = RtspCredentialDialog(ip, port, "unknown", title, parent=app)
+                dlg.raise_()
+                dlg.activateWindow()
+                if dlg.exec() == QDialog.DialogCode.Accepted:
+                    app.add_tile(dlg.get_url(), dlg.get_label())
+                    idx = len(app.cfg['tiles']) - 1
+                    app.handle_grid_drop(idx, slot_id)
+                    app.trigger_apps_refresh()
+            except Exception as e:
+                print(f"[RTSP Dialog] {e}")
+
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(50, _show)
+    else:
+        app.add_tile(url, title)
+        idx = len(app.cfg['tiles']) - 1
+        app.handle_grid_drop(idx, slot_id)
+        app.trigger_apps_refresh()
+
+
 class DropWebEngineView(QWebEngineView):
     def __init__(self, parent_tile_widget):
         super().__init__()
@@ -289,19 +326,13 @@ class DropWebEngineView(QWebEngineView):
             try:
                 byte_data = event.mimeData().data("application/x-multiviewer-new-url")
                 decoded_text = bytes(byte_data).decode('utf-8')
-                
                 parts = decoded_text.split('|')
-                url = parts[0]
+                url   = parts[0]
                 title = parts[1] if len(parts) > 1 else "New Source"
-                
-                app = self.parent_tile_widget.parent_app
-                app.add_tile(url, title)
-                
-                new_index = len(app.cfg['tiles']) - 1
-                app.handle_grid_drop(new_index, self.parent_tile_widget.slot_id)
-                app.trigger_apps_refresh()
+                app   = self.parent_tile_widget.parent_app
+                _place_new_url_on_grid(app, url, title, self.parent_tile_widget.slot_id)
                 event.acceptProposedAction()
-            except Exception as e: 
+            except Exception as e:
                 print(f"Insert error: {e}")
 
         else:
