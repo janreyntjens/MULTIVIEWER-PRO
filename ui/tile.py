@@ -1719,32 +1719,46 @@ class TileWidget(QFrame):
             return
         new_url = self._switch_rtsp_quality(old_url)
         if new_url == old_url:
+            if hasattr(self, 'parent_app') and self.parent_app:
+                self.parent_app.update_status("RTSP toggle: URL kon niet gewisseld worden (pad onbekend)")
             return
 
-        stream_mgr = getattr(self.parent_app, "stream_manager", None)
+        # Visuele feedback: knop = "..."
+        if hasattr(self, 'btn_rtsp_quality'):
+            self.btn_rtsp_quality.setText("...")
+            self.btn_rtsp_quality.setEnabled(False)
 
-        # Stop oude proxy eerst
+        is_hd = "subtype=0" in new_url or "/101" in new_url or "stream_1" in new_url
+        quality_label = "Main stream (HD)" if is_hd else "Sub stream (SD)"
+        if hasattr(self, 'parent_app') and self.parent_app:
+            self.parent_app.update_status(f"Switching to {quality_label}...")
+
+        stream_mgr = getattr(self.parent_app, "stream_manager", None)
         if stream_mgr:
             stream_mgr.stop_proxy(old_url)
 
-        # Update URL en knop
         self.data['url'] = new_url
-        self._update_rtsp_quality_btn()
 
-        # Start nieuwe proxy en laad in webview
+        from PySide6.QtCore import QUrl, QTimer
+
+        def _finish():
+            self._update_rtsp_quality_btn()
+            if hasattr(self, 'btn_rtsp_quality'):
+                self.btn_rtsp_quality.setEnabled(True)
+            if hasattr(self, 'parent_app') and self.parent_app:
+                self.parent_app.update_status(f"Switched to {quality_label}")
+
         if stream_mgr and hasattr(self, 'webview'):
             proxy_url = stream_mgr.get_proxy_url(new_url)
-            # Cache-busting: voorkomt dat QWebEngineView denkt het dezelfde URL is
-            import time as _time
-            bust_url = f"{proxy_url}?q={int(_time.time())}"
-            from PySide6.QtCore import QUrl
-            # Eerst blank laden, dan nieuwe stream
             self.webview.setUrl(QUrl("about:blank"))
-            from PySide6.QtCore import QTimer
-            QTimer.singleShot(100, lambda: self.webview.setUrl(QUrl(proxy_url)))
+            QTimer.singleShot(150, lambda: [
+                self.webview.setUrl(QUrl(proxy_url)),
+                _finish()
+            ])
         else:
             self.has_loaded_once = False
             self.load_content()
+            _finish()
 
     def open_live_url(self):
         import webbrowser
