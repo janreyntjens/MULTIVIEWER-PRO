@@ -198,6 +198,75 @@ class NdiProxy:
         self._server = None
 
 
+class NdiSender(QObject):
+    """
+    Vangt frames van een Qt-widget en stuurt ze als NDI-stream uit.
+    Draait op de main thread via QTimer (widget.grab() vereist main thread).
+    """
+
+    def __init__(self, stream_name: str, parent=None):
+        super().__init__(parent)
+        self.stream_name = stream_name
+        self._sender     = None
+        self._widget     = None
+        self._timer      = QTimer(self)
+        self._timer.timeout.connect(self._capture_and_send)
+        self.is_running  = False
+
+    def start(self, widget) -> bool:
+        if not HAS_NDI:
+            return False
+        self._widget = widget
+        ndi.initialize()
+        send_desc = ndi.SendCreate()
+        send_desc.ndi_name = self.stream_name
+        self._sender = ndi.send_create(send_desc)
+        if not self._sender:
+            return False
+        self.is_running = True
+        self._timer.start(40)   # 25 fps
+        print(f"[NDI Sender] Start: {self.stream_name}")
+        return True
+
+    def stop(self):
+        self.is_running = False
+        self._timer.stop()
+        if self._sender:
+            try:
+                ndi.send_destroy(self._sender)
+            except Exception:
+                pass
+            self._sender = None
+        self._widget = None
+        print(f"[NDI Sender] Stop: {self.stream_name}")
+
+    def _capture_and_send(self):
+        if not self.is_running or not self._widget or not self._sender:
+            return
+        try:
+            from PySide6.QtGui import QImage
+            pixmap = self._widget.grab()
+            if pixmap.isNull():
+                return
+            # Converteer naar ARGB32 — op x86 little-endian = bytes [B,G,R,A] = BGRA
+            image = pixmap.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+            w, h  = image.width(), image.height()
+            ptr   = image.constBits()
+            arr   = np.frombuffer(ptr, dtype=np.uint8).reshape(h, w, 4)
+            bgra  = np.ascontiguousarray(arr)   # Al BGRA op x86
+
+            video_frame = ndi.VideoFrameV2()
+            video_frame.xres          = w
+            video_frame.yres          = h
+            video_frame.FourCC        = ndi.FOURCC_VIDEO_TYPE_BGRA
+            video_frame.frame_rate_N  = 25
+            video_frame.frame_rate_D  = 1
+            video_frame.data          = bgra
+            ndi.send_send_video_v2(self._sender, video_frame)
+        except Exception as e:
+            print(f"[NDI Sender] Frame fout: {e}")
+
+
 class NdiManager(QObject):
     """Beheert NDI bronontdekking en NdiProxy instanties."""
 
@@ -206,6 +275,7 @@ class NdiManager(QObject):
     def __init__(self):
         super().__init__()
         self._proxies = {}
+        self._senders: Dict[str, NdiSender] = {}  # name → NdiSender
         self._sources = []
         self._finder = None
         self._initialized = False
@@ -258,11 +328,32 @@ class NdiManager(QObject):
         print("[NdiManager] NDI proxy gestart:", source_name)
         return proxy.proxy_url
 
+    def toggle_sender(self, name: str, widget) -> bool:
+        """
+        Start of stop een NDI output stream voor het opgegeven widget.
+        Returns True als de sender nu actief is, False als gestopt.
+        """
+        if name in self._senders:
+            self._senders.pop(name).stop()
+            return False
+        sender = NdiSender(name, parent=self)
+        if sender.start(widget):
+            self._senders[name] = sender
+            return True
+        return False
+
+    def is_sending(self, name: str) -> bool:
+        return name in self._senders and self._senders[name].is_running
+
     def stop_all(self):
         self._refresh_timer.stop()
         for proxy in list(self._proxies.values()):
             proxy.stop()
         self._proxies.clear()
+        # Stop alle actieve NDI senders
+        for sender in list(self._senders.values()):
+            sender.stop()
+        self._senders.clear()
         if self._finder and HAS_NDI:
             try:
                 ndi.find_destroy(self._finder)

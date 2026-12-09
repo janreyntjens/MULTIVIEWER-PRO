@@ -687,6 +687,19 @@ class TileWidget(QFrame):
         self.btn_rtsp_quality.hide()
         hl.addWidget(self.btn_rtsp_quality)
 
+        # NDI output toggle — stuurt dit slot uit als NDI stream
+        self.btn_ndi_out = QPushButton("📡")
+        self.btn_ndi_out.setObjectName("BtnNdiOut")
+        self.btn_ndi_out.setFixedSize(24, 18)
+        self.btn_ndi_out.setToolTip("Start/Stop NDI output van dit slot")
+        self.btn_ndi_out.setStyleSheet(
+            "QPushButton { border: 1px solid #444; border-radius: 2px; "
+            "background-color: #1a1a1a; color: #888; font-size: 11px; padding: 0px; }"
+            "QPushButton:hover { background-color: #2a2a2a; color: #fff; }"
+        )
+        self.btn_ndi_out.clicked.connect(self._toggle_ndi_output)
+        hl.addWidget(self.btn_ndi_out)
+
         self.btn_screenshot = QPushButton()
         self.btn_screenshot.setText("")
         self.btn_screenshot.setObjectName("BtnScreenshot")
@@ -1647,6 +1660,35 @@ class TileWidget(QFrame):
 
     def handle_unassign(self):
         self.parent_app.unassign_tile(self.list_index)
+
+    def _toggle_ndi_output(self):
+        """Start of stop NDI output van dit tile-slot."""
+        ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
+        if not ndi_mgr:
+            return
+        label = self.data.get("label", f"Tile {self.slot_id}")
+        name  = f"MULTIVIEWER: {label}"
+        # Widget om te capturen: het tile zelf (of de webview voor web-tiles)
+        widget = self
+        active = ndi_mgr.toggle_sender(name, widget)
+        if active:
+            self.btn_ndi_out.setStyleSheet(
+                "QPushButton { border:1px solid #9b59b6; border-radius:2px; "
+                "background:#2a0a3a; color:#c880ff; font-size:11px; font-weight:bold; padding:0px; }"
+                "QPushButton:hover { background:#3a1a4a; }"
+            )
+            self.btn_ndi_out.setToolTip(f"NDI actief: '{name}' — klik om te stoppen")
+            if self.parent_app:
+                self.parent_app.update_status(f"NDI output: '{name}'")
+        else:
+            self.btn_ndi_out.setStyleSheet(
+                "QPushButton { border:1px solid #444; border-radius:2px; "
+                "background:#1a1a1a; color:#888; font-size:11px; padding:0px; }"
+                "QPushButton:hover { background:#2a2a2a; color:#fff; }"
+            )
+            self.btn_ndi_out.setToolTip("Start/Stop NDI output van dit slot")
+            if self.parent_app:
+                self.parent_app.update_status("NDI output gestopt")
 
     # ------------------------------------------------------------------
     # RTSP kwaliteitswissel (Main ↔ Sub stream)

@@ -1053,6 +1053,31 @@ class MultiViewerApp(QMainWindow):
             if hasattr(self, 'grid_page') and self.grid_page:
                 self.grid_page.setStyleSheet(self._grid_default_stylesheet)
 
+    def toggle_grid_ndi(self):
+        """Start of stop NDI output van het volledige grid."""
+        ndi_mgr = getattr(self, "ndi_manager", None)
+        if not ndi_mgr:
+            self.update_status("NDI niet beschikbaar")
+            return
+        name = "MULTIVIEWER: Grid"
+        active = ndi_mgr.toggle_sender(name, self.grid_page)
+        if active:
+            self.btn_grid_ndi.setText("📡 NDI ●")
+            self.btn_grid_ndi.setStyleSheet(
+                "QPushButton { border: 1px solid #9b59b6; border-radius: 2px; "
+                "background-color: #2a0a3a; color: #c880ff; padding: 2px 8px; font-weight: bold; } "
+                "QPushButton:hover { background-color: #3a1a4a; }"
+            )
+            self.update_status(f"NDI Grid output gestart: '{name}'")
+        else:
+            self.btn_grid_ndi.setText("📡 NDI")
+            self.btn_grid_ndi.setStyleSheet(
+                "QPushButton { border: 1px solid #555; border-radius: 2px; "
+                "background-color: #2a2a2a; padding: 2px 8px; } "
+                "QPushButton:hover { background-color: #3a3a3a; }"
+            )
+            self.update_status("NDI Grid output gestopt")
+
     def take_grid_snapshot(self):
         """Take a snapshot of the full grid area."""
         try:
@@ -1569,6 +1594,10 @@ class MultiViewerApp(QMainWindow):
         self.btn_grid_record = QPushButton("Record")
         self.btn_grid_record.clicked.connect(self.toggle_grid_recording)
 
+        self.btn_grid_ndi = QPushButton("📡 NDI")
+        self.btn_grid_ndi.clicked.connect(self.toggle_grid_ndi)
+        self.btn_grid_ndi.setToolTip("Start/Stop NDI output van volledige grid")
+
         self.btn_open_last_capture = QToolButton()
         self.btn_open_last_capture.setText("Open Last")
         self.btn_open_last_capture.setEnabled(False)
@@ -1588,6 +1617,7 @@ class MultiViewerApp(QMainWindow):
             btn_kiosk,
             self.btn_grid_snapshot,
             self.btn_grid_record,
+            self.btn_grid_ndi,
             self.btn_open_last_capture,
         ]
         for b in topbar_buttons:
@@ -1604,6 +1634,7 @@ class MultiViewerApp(QMainWindow):
         top_layout.addWidget(btn_kiosk)
         top_layout.addWidget(self.btn_grid_snapshot)
         top_layout.addWidget(self.btn_grid_record)
+        top_layout.addWidget(self.btn_grid_ndi)
         top_layout.addWidget(self.btn_open_last_capture)
         
         main_layout.addWidget(self.topbar)
