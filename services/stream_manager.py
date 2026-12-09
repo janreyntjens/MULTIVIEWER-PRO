@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject
 
 _PORT_START = 9150
 _PORT_END   = 9199
-_PTZ_SPEED  = 4
+_PTZ_SPEED  = 1
 
 _VIEWER_HTML = b"""<!DOCTYPE html>
 <html><head>
