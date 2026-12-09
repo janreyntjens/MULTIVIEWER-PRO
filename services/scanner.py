@@ -60,6 +60,38 @@ def probe_rtsp_brand(ip: str, port: int = 554, timeout: float = 1.5) -> str:
             return "bosch"
     except Exception:
         pass
+
+    # Fallback: HTTP endpoint fingerprinting (detecteert merken die RTSP headers verbergen)
+    return _probe_http_brand(ip)
+
+
+# Merk-specifieke HTTP endpoints: antwoord 401 = endpoint bestaat → merk herkend
+_HTTP_BRAND_ENDPOINTS = [
+    ("/cgi-bin/global.login",             "dahua"),     # Dahua CGI login
+    ("/ISAPI/System/deviceInfo",          "hikvision"),  # Hikvision ISAPI
+    ("/axis-cgi/param.cgi",               "axis"),       # Axis VAPIX
+    ("/vapix/",                           "axis"),
+    ("/cgi-bin/ptz.cgi",                  "panasonic"),  # Panasonic i-PRO
+    ("/live/0/h264.sdp",                  "reolink"),    # Reolink
+    ("/stw-cgi/system.cgi",               "hanwha"),     # Hanwha/Samsung
+    ("/bosch/",                           "bosch"),
+]
+
+
+def _probe_http_brand(ip: str, timeout: float = 1.0) -> str:
+    """
+    Probeer merk te identificeren via merk-specifieke HTTP endpoints.
+    Een 401-response betekent: endpoint bestaat → merk geïdentificeerd.
+    """
+    for path, brand in _HTTP_BRAND_ENDPOINTS:
+        try:
+            urllib.request.urlopen(f"http://{ip}{path}", timeout=timeout)
+            return brand  # 200 OK = definitief dit merk
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                return brand  # 401 = endpoint bestaat, merk herkend
+        except Exception:
+            pass
     return "unknown"
 
 
