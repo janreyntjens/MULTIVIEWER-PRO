@@ -1720,45 +1720,46 @@ class TileWidget(QFrame):
         new_url = self._switch_rtsp_quality(old_url)
         if new_url == old_url:
             if hasattr(self, 'parent_app') and self.parent_app:
-                self.parent_app.update_status("RTSP toggle: URL kon niet gewisseld worden (pad onbekend)")
+                self.parent_app.update_status("RTSP toggle: stream path unknown")
             return
 
-        # Visuele feedback: knop = "..."
+        # Visuele feedback tijdens wisselen
         if hasattr(self, 'btn_rtsp_quality'):
             self.btn_rtsp_quality.setText("...")
             self.btn_rtsp_quality.setEnabled(False)
 
         is_hd = "subtype=0" in new_url or "/101" in new_url or "stream_1" in new_url
         quality_label = "Main stream (HD)" if is_hd else "Sub stream (SD)"
-        if hasattr(self, 'parent_app') and self.parent_app:
-            self.parent_app.update_status(f"Switching to {quality_label}...")
-
-        stream_mgr = getattr(self.parent_app, "stream_manager", None)
-        if stream_mgr:
-            stream_mgr.stop_proxy(old_url)
 
         self.data['url'] = new_url
+        stream_mgr = getattr(self.parent_app, "stream_manager", None)
 
-        from PySide6.QtCore import QUrl, QTimer
+        # Maak proxy voor nieuwe URL (stop NIET de oude — dat geeft poort-conflicten)
+        proxy_url = ""
+        if stream_mgr:
+            proxy_url = stream_mgr.get_proxy_url(new_url) or ""
 
-        def _finish():
-            self._update_rtsp_quality_btn()
-            if hasattr(self, 'btn_rtsp_quality'):
-                self.btn_rtsp_quality.setEnabled(True)
-            if hasattr(self, 'parent_app') and self.parent_app:
-                self.parent_app.update_status(f"Switched to {quality_label}")
+        def _apply():
+            try:
+                if proxy_url and hasattr(self, 'webview') and self.webview:
+                    from PySide6.QtCore import QUrl
+                    self.webview.setUrl(QUrl("about:blank"))
+                    from PySide6.QtCore import QTimer as _QTimer
+                    _QTimer.singleShot(80, lambda: self.webview.setUrl(QUrl(proxy_url)))
+                else:
+                    self.has_loaded_once = False
+                    self.load_content()
+            except Exception as e:
+                print(f"[RTSP Toggle] {e}")
+            finally:
+                self._update_rtsp_quality_btn()
+                if hasattr(self, 'btn_rtsp_quality'):
+                    self.btn_rtsp_quality.setEnabled(True)
+                if hasattr(self, 'parent_app') and self.parent_app:
+                    self.parent_app.update_status(f"Switched to {quality_label}")
 
-        if stream_mgr and hasattr(self, 'webview'):
-            proxy_url = stream_mgr.get_proxy_url(new_url)
-            self.webview.setUrl(QUrl("about:blank"))
-            QTimer.singleShot(150, lambda: [
-                self.webview.setUrl(QUrl(proxy_url)),
-                _finish()
-            ])
-        else:
-            self.has_loaded_once = False
-            self.load_content()
-            _finish()
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(50, _apply)
 
     def open_live_url(self):
         import webbrowser
