@@ -1,14 +1,7 @@
+﻿"""
+System Monitor Plugin - Live CPU/GPU/RAM/Network dashboard
 """
-System Monitor Plugin
-Serveert een lokale HTTP-dashboard met live CPU, GPU, RAM en netwerk-statistieken.
-Ontworpen voor monitoring van NDI-belasting.
-"""
-
-import json
-import socket
-import subprocess
-import threading
-import time
+import json, socket, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
@@ -20,103 +13,97 @@ except ImportError:
 
 _SYSMON_PORT_START = 9240
 _SYSMON_PORT_END   = 9249
-_UPDATE_INTERVAL   = 1.0  # seconden
 
 _DASHBOARD_HTML = r"""<!DOCTYPE html>
 <html><head>
 <meta charset="UTF-8">
 <style>
   *{margin:0;padding:0;box-sizing:border-box;}
-  body{background:#0b0b0b;color:#eee;font-family:'Segoe UI',sans-serif;
-       padding:12px;overflow:auto;min-height:100vh;}
-  h3{font-size:11px;color:#555;text-transform:uppercase;letter-spacing:1px;
-     margin-bottom:6px;margin-top:12px;}
+  body{background:#0b0b0b;color:#eee;font-family:'Segoe UI',sans-serif;padding:12px;overflow:auto;min-height:100vh;}
+  h3{font-size:10px;color:#555;text-transform:uppercase;letter-spacing:1px;margin:10px 0 5px;}
   h3:first-child{margin-top:0;}
-  .bar-row{display:flex;align-items:center;gap:8px;margin-bottom:4px;}
-  .bar-label{font-size:11px;color:#aaa;min-width:90px;white-space:nowrap;overflow:hidden;}
-  .bar-track{flex:1;background:#1a1a1a;border-radius:3px;height:14px;overflow:hidden;}
-  .bar-fill{height:100%;border-radius:3px;transition:width .4s;}
-  .bar-val{font-size:11px;color:#ccc;min-width:38px;text-align:right;font-variant-numeric:tabular-nums;}
+  .row{display:flex;align-items:center;gap:8px;margin-bottom:4px;}
+  .lbl{font-size:11px;color:#aaa;min-width:90px;white-space:nowrap;}
+  .track{flex:1;background:#1a1a1a;border-radius:3px;height:14px;overflow:hidden;}
+  .fill{height:100%;border-radius:3px;transition:width .6s ease;}
+  .val{font-size:11px;color:#ccc;min-width:38px;text-align:right;font-variant-numeric:tabular-nums;}
   .cpu-fill{background:linear-gradient(90deg,#0066cc,#00d5ff);}
   .gpu-fill{background:linear-gradient(90deg,#006633,#00ff88);}
   .ram-fill{background:linear-gradient(90deg,#663300,#ff9500);}
-  .net-in{background:linear-gradient(90deg,#4a0066,#c880ff);}
-  .net-out{background:linear-gradient(90deg,#660033,#ff3366);}
-  .sep{border:none;border-top:1px solid #1a1a1a;margin:10px 0;}
-  .badge{display:inline-block;padding:1px 6px;border-radius:3px;font-size:10px;
-         background:#1a1a2a;border:1px solid #333;color:#666;margin-right:4px;}
-  #status{font-size:10px;color:#444;margin-top:8px;}
+  .in-fill {background:linear-gradient(90deg,#4a0066,#c880ff);}
+  .out-fill{background:linear-gradient(90deg,#660033,#ff3366);}
+  .sep{border:none;border-top:1px solid #1a1a1a;margin:8px 0;}
+  #status{font-size:10px;color:#333;margin-top:8px;}
 </style>
 </head><body>
-  <h3>CPU</h3>
-  <div id="cpu-rows"></div>
-  <hr class="sep">
-  <h3>GPU</h3>
-  <div id="gpu-rows"></div>
-  <hr class="sep">
-  <h3>Memory</h3>
-  <div id="ram-rows"></div>
-  <hr class="sep">
-  <h3>Network</h3>
-  <div id="net-rows"></div>
-  <div id="status">Connecting...</div>
-
+  <div id="dash">Loading...</div>
+  <div id="status"></div>
 <script>
-function bar(label, pct, cssClass, valStr){
-  pct = Math.min(100, Math.max(0, pct));
-  return '<div class="bar-row">'
-    + '<div class="bar-label">' + label + '</div>'
-    + '<div class="bar-track"><div class="bar-fill ' + cssClass + '" style="width:' + pct + '%"></div></div>'
-    + '<div class="bar-val">' + valStr + '</div>'
-    + '</div>';
+let built = false;
+const MAX_NET_MBPS = 1000; // 1 Gbps reference
+
+function barHTML(id, cssClass){
+  return '<div class="track"><div id="'+id+'-bar" class="fill '+cssClass+'" style="width:0%"></div></div>';
 }
-function fmt(mbps){ return mbps >= 1000 ? (mbps/1000).toFixed(1)+'Gbps' : mbps.toFixed(1)+'Mbps'; }
+function rowHTML(id, label, cssClass){
+  return '<div class="row">'
+    + '<div class="lbl">'+label+'</div>'
+    + barHTML(id, cssClass)
+    + '<div id="'+id+'-val" class="val">-</div>'
+  + '</div>';
+}
+function setBar(id, pct, valStr){
+  const b = document.getElementById(id+'-bar');
+  const v = document.getElementById(id+'-val');
+  if(b) b.style.width = Math.min(100,Math.max(0,pct)) + '%';
+  if(v) v.textContent = valStr;
+}
+function fmt(mbps){ return mbps >= 1000 ? (mbps/1000).toFixed(2)+'G' : mbps.toFixed(1)+'M'; }
+
+function buildDash(d){
+  let html = '';
+  // CPU (totaal alleen)
+  html += '<h3>CPU</h3>' + rowHTML('cpu','Total','cpu-fill');
+  // GPU
+  html += '<h3>GPU</h3>';
+  (d.gpus||[]).forEach((g,i)=>{
+    html += rowHTML('gpu'+i, g.name.substring(0,16), 'gpu-fill');
+    if(g.mem_total>0) html += rowHTML('vram'+i,'VRAM','gpu-fill');
+  });
+  if(!(d.gpus||[]).length) html += '<div style="color:#555;font-size:11px;margin-bottom:4px">GPU not available</div>';
+  // RAM
+  html += '<h3>Memory</h3>' + rowHTML('ram','RAM','ram-fill');
+  // Network
+  html += '<h3>Network</h3>';
+  (d.net||[]).forEach((n,i)=>{
+    html += rowHTML('ni'+i, n.name+' \u2193', 'in-fill');
+    html += rowHTML('no'+i, n.name+' \u2191', 'out-fill');
+  });
+  document.getElementById('dash').innerHTML = html;
+  built = true;
+}
+
+function updateDash(d){
+  if(!built){ buildDash(d); return; }
+  if(d.cpu_total!==undefined) setBar('cpu', d.cpu_total, d.cpu_total.toFixed(0)+'%');
+  (d.gpus||[]).forEach((g,i)=>{
+    setBar('gpu'+i, g.load, g.load.toFixed(0)+'%');
+    if(g.mem_total>0) setBar('vram'+i, g.mem_used/g.mem_total*100, g.mem_used+'/'+ g.mem_total+'M');
+  });
+  if(d.ram) setBar('ram', d.ram.pct, (d.ram.used/1024).toFixed(1)+'/'+(d.ram.total/1024).toFixed(1)+'GB');
+  (d.net||[]).forEach((n,i)=>{
+    setBar('ni'+i, n.recv_mbps/MAX_NET_MBPS*100, fmt(n.recv_mbps)+'bps');
+    setBar('no'+i, n.sent_mbps/MAX_NET_MBPS*100, fmt(n.sent_mbps)+'bps');
+  });
+  document.getElementById('status').textContent = new Date().toLocaleTimeString();
+}
 
 async function refresh(){
   try{
     const r = await fetch('/stats');
     const d = await r.json();
-    
-    // CPU
-    let cpuHtml = '';
-    if(d.cpu_total !== undefined)
-      cpuHtml += bar('Total', d.cpu_total, 'cpu-fill', d.cpu_total.toFixed(0)+'%');
-    (d.cpu_cores||[]).forEach((v,i)=>{
-      cpuHtml += bar('Core '+i, v, 'cpu-fill', v.toFixed(0)+'%');
-    });
-    document.getElementById('cpu-rows').innerHTML = cpuHtml;
-    
-    // GPU
-    let gpuHtml = '';
-    (d.gpus||[]).forEach(g=>{
-      gpuHtml += bar(g.name.substring(0,18), g.load, 'gpu-fill', g.load.toFixed(0)+'%');
-      if(g.mem_total>0){
-        const mp = g.mem_used/g.mem_total*100;
-        gpuHtml += bar('VRAM', mp, 'gpu-fill', g.mem_used+'/'+ g.mem_total+'MB');
-      }
-    });
-    if(!gpuHtml) gpuHtml = '<div class="bar-row" style="color:#555;font-size:11px">GPU info niet beschikbaar</div>';
-    document.getElementById('gpu-rows').innerHTML = gpuHtml;
-    
-    // RAM
-    let ramHtml = '';
-    if(d.ram) ramHtml = bar('RAM', d.ram.pct, 'ram-fill',
-        (d.ram.used/1024).toFixed(1)+'/'+(d.ram.total/1024).toFixed(1)+'GB');
-    document.getElementById('ram-rows').innerHTML = ramHtml;
-    
-    // Network
-    let netHtml = '';
-    (d.net||[]).forEach(n=>{
-      netHtml += bar(n.name+' ↓', Math.min(100, n.recv_mbps/10*100), 'net-in', fmt(n.recv_mbps));
-      netHtml += bar(n.name+' ↑', Math.min(100, n.sent_mbps/10*100), 'net-out', fmt(n.sent_mbps));
-    });
-    if(!netHtml) netHtml = '<div style="color:#555;font-size:11px">Geen netwerkverkeer</div>';
-    document.getElementById('net-rows').innerHTML = netHtml;
-    
-    document.getElementById('status').textContent = 'Updated: '+new Date().toLocaleTimeString();
-  }catch(e){
-    document.getElementById('status').textContent = 'Error: '+e;
-  }
+    if(!built) buildDash(d); else updateDash(d);
+  } catch(e){ document.getElementById('status').textContent = 'Error: '+e; }
 }
 refresh();
 setInterval(refresh, 1000);
@@ -125,149 +112,110 @@ setInterval(refresh, 1000);
 
 
 class _SysmonHandler(BaseHTTPRequestHandler):
-    monitor: "SysmonServer" = None
-
-    def log_message(self, *args):
-        pass
-
+    monitor = None
+    def log_message(self, *args): pass
     def do_GET(self):
         if self.path == "/" or self.path.startswith("/?"):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
+            self.send_response(200); self.send_header("Content-Type","text/html;charset=utf-8"); self.end_headers()
             self.wfile.write(_DASHBOARD_HTML.encode("utf-8"))
         elif self.path == "/stats":
             stats = type(self).monitor.get_stats() if type(self).monitor else {}
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
+            self.send_response(200); self.send_header("Content-Type","application/json")
+            self.send_header("Cache-Control","no-cache"); self.end_headers()
             self.wfile.write(json.dumps(stats).encode())
         else:
-            self.send_response(404)
-            self.end_headers()
+            self.send_response(404); self.end_headers()
 
 
 class SysmonServer:
-    """
-    Serveert een live systeem-monitor dashboard als lokale webpagina.
-    Gebruik: url = sysmon.start()  →  laad in een Multiviewer tile.
-    """
-
     def __init__(self):
-        self.proxy_url: str = ""
-        self._server: Optional[ThreadingHTTPServer] = None
-        self._last_net_bytes: dict = {}
-        self._last_net_time: float = 0.0
+        self.proxy_url = ""
+        self._server = None
+        self._last_net = {}
+        self._last_net_time = 0.0
+        self._stable_nics = []   # Vaste lijst van actieve adapters
 
     def start(self) -> str:
         port = self._find_free_port()
-        if port is None:
-            return ""
+        if port is None: return ""
         monitor_self = self
-
-        class Handler(_SysmonHandler):
-            monitor = monitor_self
-
+        class Handler(_SysmonHandler): monitor = monitor_self
         self._server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self.proxy_url = f"http://127.0.0.1:{port}/"
-        print(f"[SysmonServer] Dashboard: {self.proxy_url}")
+        # Initialiseer vaste adapterlijst eenmalig
+        self._stable_nics = self._detect_active_nics()
+        print(f"[SysmonServer] {self.proxy_url} | NICs: {self._stable_nics}")
         return self.proxy_url
 
     def stop(self):
         if self._server:
-            try:
-                self._server.shutdown()
-            except Exception:
-                pass
+            try: self._server.shutdown()
+            except Exception: pass
         self._server = None
 
+    def _detect_active_nics(self):
+        """Vaste lijst van adapters met een IPv4 adres (eenmalig bij startup)."""
+        if not HAS_PSUTIL: return []
+        addrs = psutil.net_if_addrs()
+        result = []
+        for nic, addr_list in sorted(addrs.items()):
+            for addr in addr_list:
+                if addr.family == socket.AF_INET and not addr.address.startswith("127."):
+                    result.append(nic)
+                    break
+        return result
+
     def get_stats(self) -> dict:
-        stats: dict = {}
-        if not HAS_PSUTIL:
-            return {"error": "psutil not installed"}
-
-        # CPU
+        if not HAS_PSUTIL: return {"error": "psutil not installed"}
+        stats = {}
+        # CPU (totaal only)
         stats["cpu_total"] = psutil.cpu_percent(interval=None)
-        stats["cpu_cores"] = psutil.cpu_percent(percpu=True)
-
         # RAM
         m = psutil.virtual_memory()
-        stats["ram"] = {
-            "pct":   m.percent,
-            "used":  round(m.used / 1024 / 1024),
-            "total": round(m.total / 1024 / 1024),
-        }
-
-        # GPU via nvidia-smi
+        stats["ram"] = {"pct": m.percent, "used": round(m.used/1024/1024), "total": round(m.total/1024/1024)}
+        # GPU
         stats["gpus"] = self._get_gpu_stats()
-
-        # Netwerk bandbreedte
+        # Network (stabiele lijst — geen verschijnen/verdwijnen)
         stats["net"] = self._get_net_stats()
-
         return stats
 
-    def _get_gpu_stats(self) -> list:
+    def _get_gpu_stats(self):
         try:
-            r = subprocess.run(
-                ["nvidia-smi",
-                 "--query-gpu=name,utilization.gpu,memory.used,memory.total",
-                 "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, timeout=2
-            )
-            if r.returncode != 0:
-                return []
+            r = subprocess.run(["nvidia-smi","--query-gpu=name,utilization.gpu,memory.used,memory.total",
+                                "--format=csv,noheader,nounits"],capture_output=True,text=True,timeout=2)
+            if r.returncode != 0: return []
             gpus = []
             for line in r.stdout.strip().splitlines():
-                parts = [p.strip() for p in line.split(",")]
-                if len(parts) == 4:
-                    gpus.append({
-                        "name":      parts[0],
-                        "load":      float(parts[1]),
-                        "mem_used":  int(parts[2]),
-                        "mem_total": int(parts[3]),
-                    })
+                p = [x.strip() for x in line.split(",")]
+                if len(p)==4:
+                    gpus.append({"name":p[0],"load":float(p[1]),"mem_used":int(p[2]),"mem_total":int(p[3])})
             return gpus
-        except Exception:
-            return []
+        except Exception: return []
 
-    def _get_net_stats(self) -> list:
-        """Bereken Mbps per actieve netwerkinterface op basis van delta."""
+    def _get_net_stats(self):
+        if not self._stable_nics: return []
         try:
             now = time.monotonic()
             counters = psutil.net_io_counters(pernic=True)
-            dt = now - self._last_net_time if self._last_net_time else 1.0
+            dt = max(0.1, now - self._last_net_time) if self._last_net_time else 1.0
             result = []
-
-            for nic, stats in counters.items():
-                # Sla loopback en inactieve adapters over
-                if nic.lower() in ("lo", "loopback") or stats.bytes_sent + stats.bytes_recv == 0:
-                    continue
-                prev = self._last_net_bytes.get(nic)
-                if prev and dt > 0:
-                    sent_mbps = (stats.bytes_sent - prev[0]) / dt / 125_000
-                    recv_mbps = (stats.bytes_recv - prev[1]) / dt / 125_000
-                    if sent_mbps > 0.01 or recv_mbps > 0.01:
-                        result.append({
-                            "name":      nic[:12],
-                            "sent_mbps": round(max(0, sent_mbps), 2),
-                            "recv_mbps": round(max(0, recv_mbps), 2),
-                        })
-                self._last_net_bytes[nic] = (stats.bytes_sent, stats.bytes_recv)
-
+            for nic in self._stable_nics:
+                s = counters.get(nic)
+                if not s: continue
+                prev = self._last_net.get(nic)
+                sent_mbps = max(0, (s.bytes_sent - prev[0]) / dt / 125_000) if prev else 0
+                recv_mbps = max(0, (s.bytes_recv - prev[1]) / dt / 125_000) if prev else 0
+                self._last_net[nic] = (s.bytes_sent, s.bytes_recv)
+                result.append({"name": nic[:12], "sent_mbps": round(sent_mbps,2), "recv_mbps": round(recv_mbps,2)})
             self._last_net_time = now
             return result
-        except Exception:
-            return []
+        except Exception: return []
 
-    def _find_free_port(self) -> Optional[int]:
-        for port in range(_SYSMON_PORT_START, _SYSMON_PORT_END + 1):
+    def _find_free_port(self):
+        for port in range(_SYSMON_PORT_START, _SYSMON_PORT_END+1):
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                try:
-                    s.bind(("127.0.0.1", port))
-                    return port
-                except OSError:
-                    continue
+                try: s.bind(("127.0.0.1", port)); return port
+                except OSError: continue
         return None
