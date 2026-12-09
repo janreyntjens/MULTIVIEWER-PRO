@@ -122,9 +122,23 @@ class PluginTab(QWidget):
                 border-radius: 4px; outline: 0;
             }
             QListWidget::item { background: transparent; border: none; padding: 0; margin: 2px 0; }
-            QListWidget::item:selected { background: #1f3a4d; border: 1px solid #00d5ff; }
+            QListWidget::item:selected { background: transparent; }
         """)
+        self.list_plugins.currentItemChanged.connect(self._on_item_selection_changed)
         layout.addWidget(self.list_plugins, 1)
+
+    def _on_item_selection_changed(self, current, previous):
+        """Update frame stijl bij selectieverandering zodat alle items cyaan worden."""
+        _NORMAL = "QFrame { background:#1a1a1a; border-radius:4px; border:1px solid #2a2a2a; }"
+        _SELECTED = "QFrame { background:#1f3a4d; border-radius:4px; border:1px solid #00d5ff; }"
+        if previous:
+            w = self.list_plugins.itemWidget(previous)
+            if w:
+                w.setStyleSheet(_NORMAL)
+        if current:
+            w = self.list_plugins.itemWidget(current)
+            if w:
+                w.setStyleSheet(_SELECTED)
 
     def _connect_signals(self):
         self.plugin_manager.plugins_discovered.connect(self._populate_list)
@@ -138,24 +152,39 @@ class PluginTab(QWidget):
     def _populate_list(self, plugins):
         self.list_plugins.clear()
 
-        # NDI Monitor altijd als eerste item tonen (als NDI beschikbaar)
+        # NDI Monitor als eerste item — gebruikt ook een QFrame (consistent met andere plugins)
         from services.ndi_manager import ndi_available
         if ndi_available():
-            ndi_item = QListWidgetItem("📡  NDI Monitor")
+            ndi_item = QListWidgetItem()
             ndi_item.setData(Qt.UserRole, "__ndi_monitor__")
             ndi_item.setData(Qt.UserRole + 1, "NDI Monitor")
-            ndi_item.setToolTip("Sleep naar grid → rechtermuisklik om stream te kiezen")
-            ndi_item.setForeground(QColor("#9b59b6"))
+            ndi_widget = self._make_ndi_monitor_widget()
+            ndi_item.setSizeHint(ndi_widget.sizeHint())
             self.list_plugins.addItem(ndi_item)
+            self.list_plugins.setItemWidget(ndi_item, ndi_widget)
 
         if not plugins:
-            item = QListWidgetItem("Geen plugins gevonden in plugins/ map")
+            item = QListWidgetItem("No plugins found in plugins/ folder")
             item.setForeground(QColor("#888"))
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
             self.list_plugins.addItem(item)
             return
         for plugin_dict in plugins:
             self._add_plugin_item(plugin_dict)
+
+    def _make_ndi_monitor_widget(self) -> QFrame:
+        frame = QFrame()
+        frame.setStyleSheet("QFrame { background:#1a1a1a; border-radius:4px; border:1px solid #2a2a2a; }")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(2)
+        lbl = QLabel("📡  NDI Monitor")
+        lbl.setStyleSheet("color:#9b59b6; font-weight:bold; font-size:12px; border:none; background:transparent;")
+        layout.addWidget(lbl)
+        hint = QLabel("Drag to grid → right-click to select stream")
+        hint.setStyleSheet("color:#555; font-size:10px; border:none; background:transparent;")
+        layout.addWidget(hint)
+        return frame
 
     def _add_plugin_item(self, plugin_dict):
         item = QListWidgetItem()
