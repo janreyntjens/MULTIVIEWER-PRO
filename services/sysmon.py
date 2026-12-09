@@ -1,6 +1,4 @@
-﻿"""
-System Monitor Plugin - Live CPU/GPU/RAM/Network dashboard
-"""
+﻿"""System Monitor Plugin - Live dashboard met sparklines"""
 import json, socket, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
@@ -19,65 +17,135 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
 <meta charset="UTF-8">
 <style>
   *{margin:0;padding:0;box-sizing:border-box;}
-  body{background:#0b0b0b;color:#eee;font-family:'Segoe UI',sans-serif;padding:12px;overflow:auto;min-height:100vh;}
+  body{background:#0b0b0b;color:#eee;font-family:'Segoe UI',sans-serif;padding:12px;overflow:auto;}
   h3{font-size:10px;color:#555;text-transform:uppercase;letter-spacing:1px;margin:10px 0 5px;}
   h3:first-child{margin-top:0;}
-  .row{display:flex;align-items:center;gap:8px;margin-bottom:4px;}
-  .lbl{font-size:11px;color:#aaa;min-width:90px;white-space:nowrap;}
+  .row{display:flex;align-items:center;gap:8px;margin-bottom:3px;cursor:pointer;}
+  .row:hover .lbl{color:#fff;}
+  .lbl{font-size:11px;color:#aaa;min-width:90px;white-space:nowrap;transition:color .2s;}
   .track{flex:1;background:#1a1a1a;border-radius:3px;height:14px;overflow:hidden;}
   .fill{height:100%;border-radius:3px;transition:width .6s ease;}
-  .val{font-size:11px;color:#ccc;min-width:38px;text-align:right;font-variant-numeric:tabular-nums;}
+  .val{font-size:11px;color:#ccc;min-width:60px;text-align:right;font-variant-numeric:tabular-nums;}
   .cpu-fill{background:linear-gradient(90deg,#0066cc,#00d5ff);}
   .gpu-fill{background:linear-gradient(90deg,#006633,#00ff88);}
   .ram-fill{background:linear-gradient(90deg,#663300,#ff9500);}
   .in-fill {background:linear-gradient(90deg,#4a0066,#c880ff);}
   .out-fill{background:linear-gradient(90deg,#660033,#ff3366);}
   .sep{border:none;border-top:1px solid #1a1a1a;margin:8px 0;}
+  .spark-wrap{display:none;margin-bottom:6px;padding:4px 0 0 90px;}
+  .spark-wrap.open{display:block;}
+  canvas{width:100%;height:40px;background:#111;border-radius:3px;}
   #status{font-size:10px;color:#333;margin-top:8px;}
 </style>
 </head><body>
   <div id="dash">Loading...</div>
   <div id="status"></div>
 <script>
-let built = false;
-const MAX_NET_MBPS = 1000; // 1 Gbps reference
+const HIST = 60, MAX_NET = 1000;
+const hist = {};
 
-function barHTML(id, cssClass){
-  return '<div class="track"><div id="'+id+'-bar" class="fill '+cssClass+'" style="width:0%"></div></div>';
+function getH(key){ if(!hist[key]){hist[key]=[];} return hist[key]; }
+function pushH(key, v){ const h=getH(key); h.push(v); if(h.length>HIST) h.shift(); }
+
+function sparkId(id){ return 'spark-'+id; }
+
+function drawSpark(canvasId, key, color){
+  const c = document.getElementById(canvasId);
+  if(!c) return;
+  const ctx = c.getContext('2d');
+  const W = c.offsetWidth||200, H = 40;
+  c.width = W; c.height = H;
+  ctx.clearRect(0,0,W,H);
+  const data = getH(key);
+  if(data.length<2) return;
+  const mx = Math.max(...data, 1);
+  ctx.beginPath();
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+  ctx.shadowColor = color; ctx.shadowBlur = 4;
+  data.forEach((v,i)=>{
+    const x = i/(data.length-1)*W;
+    const y = H - v/mx*(H-2) - 1;
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+  // Fill area
+  ctx.lineTo((data.length-1)/(data.length-1)*W, H);
+  ctx.lineTo(0, H);
+  ctx.closePath();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = color+'22';
+  ctx.fill();
 }
-function rowHTML(id, label, cssClass){
-  return '<div class="row">'
+
+function row(id, label, cssClass, sparkKey, sparkColor){
+  return '<div class="row" onclick="toggle(\''+id+'\')">'
     + '<div class="lbl">'+label+'</div>'
-    + barHTML(id, cssClass)
+    + '<div class="track"><div id="'+id+'-bar" class="fill '+cssClass+'" style="width:0%"></div></div>'
     + '<div id="'+id+'-val" class="val">-</div>'
+  + '</div>'
+  + '<div id="'+sparkId(id)+'" class="spark-wrap">'
+    + '<canvas id="canvas-'+id+'"></canvas>'
   + '</div>';
 }
-function setBar(id, pct, valStr){
+
+function toggle(id){
+  const sw = document.getElementById(sparkId(id));
+  if(!sw) return;
+  if(sw.classList.toggle('open')){
+    // Find sparkKey and color from row
+    const bar = document.getElementById(id+'-bar');
+    if(bar){
+      const cls = bar.className;
+      let color = '#00d5ff';
+      if(cls.includes('gpu')) color = '#00ff88';
+      else if(cls.includes('ram')) color = '#ff9500';
+      else if(cls.includes('in-')) color = '#c880ff';
+      else if(cls.includes('out-')) color = '#ff3366';
+      drawSpark('canvas-'+id, id, color);
+    }
+  }
+}
+
+function setBar(id, pct, valStr, histKey){
   const b = document.getElementById(id+'-bar');
   const v = document.getElementById(id+'-val');
   if(b) b.style.width = Math.min(100,Math.max(0,pct)) + '%';
   if(v) v.textContent = valStr;
+  if(histKey!==undefined) pushH(histKey||id, pct);
+  else pushH(id, pct);
+  // Redraw open sparklines
+  const sw = document.getElementById(sparkId(id));
+  if(sw && sw.classList.contains('open')){
+    const bar = document.getElementById(id+'-bar');
+    let color = '#00d5ff';
+    if(bar){
+      const cls = bar.className;
+      if(cls.includes('gpu')) color = '#00ff88';
+      else if(cls.includes('ram')) color = '#ff9500';
+      else if(cls.includes('in-')) color = '#c880ff';
+      else if(cls.includes('out-')) color = '#ff3366';
+    }
+    drawSpark('canvas-'+id, id, color);
+  }
 }
+
 function fmt(mbps){ return mbps >= 1000 ? (mbps/1000).toFixed(2)+'G' : mbps.toFixed(1)+'M'; }
 
+let built = false;
 function buildDash(d){
   let html = '';
-  // CPU (totaal alleen)
-  html += '<h3>CPU</h3>' + rowHTML('cpu','Total','cpu-fill');
-  // GPU
+  html += '<h3>CPU</h3>' + row('cpu','Total','cpu-fill');
   html += '<h3>GPU</h3>';
   (d.gpus||[]).forEach((g,i)=>{
-    html += rowHTML('gpu'+i, g.name.substring(0,16), 'gpu-fill');
-    if(g.mem_total>0) html += rowHTML('vram'+i,'VRAM','gpu-fill');
+    html += row('gpu'+i, g.name.substring(0,16), 'gpu-fill');
+    if(g.mem_total>0) html += row('vram'+i,'VRAM','gpu-fill');
   });
-  if(!(d.gpus||[]).length) html += '<div style="color:#555;font-size:11px;margin-bottom:4px">GPU not available</div>';
-  // RAM
-  html += '<h3>Memory</h3>' + rowHTML('ram','RAM','ram-fill');
-  // Network
+  if(!(d.gpus||[]).length) html += '<div style="color:#555;font-size:11px;margin-bottom:4px">No GPU data</div>';
+  html += '<h3>Memory</h3>' + row('ram','RAM','ram-fill');
   html += '<h3>Network</h3>';
   (d.net||[]).forEach((n,i)=>{
-    html += rowHTML('ni'+i, n.name+' \u2193', 'in-fill');
-    html += rowHTML('no'+i, n.name+' \u2191', 'out-fill');
+    html += row('ni'+i, n.name+' \u2193', 'in-fill');
+    html += row('no'+i, n.name+' \u2191', 'out-fill');
   });
   document.getElementById('dash').innerHTML = html;
   built = true;
@@ -92,8 +160,8 @@ function updateDash(d){
   });
   if(d.ram) setBar('ram', d.ram.pct, (d.ram.used/1024).toFixed(1)+'/'+(d.ram.total/1024).toFixed(1)+'GB');
   (d.net||[]).forEach((n,i)=>{
-    setBar('ni'+i, n.recv_mbps/MAX_NET_MBPS*100, fmt(n.recv_mbps)+'bps');
-    setBar('no'+i, n.sent_mbps/MAX_NET_MBPS*100, fmt(n.sent_mbps)+'bps');
+    setBar('ni'+i, n.recv_mbps/MAX_NET*100, fmt(n.recv_mbps)+'bps');
+    setBar('no'+i, n.sent_mbps/MAX_NET*100, fmt(n.sent_mbps)+'bps');
   });
   document.getElementById('status').textContent = new Date().toLocaleTimeString();
 }
@@ -133,7 +201,7 @@ class SysmonServer:
         self._server = None
         self._last_net = {}
         self._last_net_time = 0.0
-        self._stable_nics = []   # Vaste lijst van actieve adapters
+        self._stable_nics = []
 
     def start(self) -> str:
         port = self._find_free_port()
@@ -144,7 +212,6 @@ class SysmonServer:
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self.proxy_url = f"http://127.0.0.1:{port}/"
-        # Initialiseer vaste adapterlijst eenmalig
         self._stable_nics = self._detect_active_nics()
         print(f"[SysmonServer] {self.proxy_url} | NICs: {self._stable_nics}")
         return self.proxy_url
@@ -156,11 +223,12 @@ class SysmonServer:
         self._server = None
 
     def _detect_active_nics(self):
-        """Vaste lijst van adapters met een IPv4 adres (eenmalig bij startup)."""
+        """Detecteer actieve adapters — sla virtuele (met *) over."""
         if not HAS_PSUTIL: return []
         addrs = psutil.net_if_addrs()
         result = []
         for nic, addr_list in sorted(addrs.items()):
+            if '*' in nic: continue  # Windows virtuele adapters overslaan
             for addr in addr_list:
                 if addr.family == socket.AF_INET and not addr.address.startswith("127."):
                     result.append(nic)
@@ -170,14 +238,10 @@ class SysmonServer:
     def get_stats(self) -> dict:
         if not HAS_PSUTIL: return {"error": "psutil not installed"}
         stats = {}
-        # CPU (totaal only)
         stats["cpu_total"] = psutil.cpu_percent(interval=None)
-        # RAM
         m = psutil.virtual_memory()
         stats["ram"] = {"pct": m.percent, "used": round(m.used/1024/1024), "total": round(m.total/1024/1024)}
-        # GPU
         stats["gpus"] = self._get_gpu_stats()
-        # Network (stabiele lijst — geen verschijnen/verdwijnen)
         stats["net"] = self._get_net_stats()
         return stats
 
