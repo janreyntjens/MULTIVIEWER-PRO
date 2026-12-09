@@ -925,6 +925,11 @@ class MultiViewerApp(QMainWindow):
         # Initialize NdiManager (NDI bron ontdekking + proxy)
         from services.ndi_manager import NdiManager, ndi_available
         self.ndi_manager = NdiManager() if ndi_available() else None
+
+        # Initialize SysmonServer (System Monitor dashboard)
+        from services.sysmon import SysmonServer
+        self.sysmon = SysmonServer()
+        self._sysmon_url = self.sysmon.start()
         
         self.navigation_context = 'grid'
         self.preset_action_mode = None 
@@ -2057,6 +2062,10 @@ class MultiViewerApp(QMainWindow):
         # 5. Stop NDI manager
         if hasattr(self, 'ndi_manager') and self.ndi_manager:
             self.ndi_manager.stop_all()
+
+        # 6. Stop System Monitor
+        if hasattr(self, 'sysmon') and self.sysmon:
+            self.sysmon.stop()
 
         # 4. Stop de scanners en servers
         if hasattr(self, 'web_thread'):

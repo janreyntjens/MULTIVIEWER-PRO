@@ -152,7 +152,7 @@ class PluginTab(QWidget):
     def _populate_list(self, plugins):
         self.list_plugins.clear()
 
-        # NDI Monitor als eerste item — gebruikt ook een QFrame (consistent met andere plugins)
+        # NDI Monitor als eerste item
         from services.ndi_manager import ndi_available
         if ndi_available():
             ndi_item = QListWidgetItem()
@@ -162,6 +162,15 @@ class PluginTab(QWidget):
             ndi_item.setSizeHint(ndi_widget.sizeHint())
             self.list_plugins.addItem(ndi_item)
             self.list_plugins.setItemWidget(ndi_item, ndi_widget)
+
+        # System Monitor altijd tonen
+        sysmon_item = QListWidgetItem()
+        sysmon_item.setData(Qt.UserRole, "__sysmon__")
+        sysmon_item.setData(Qt.UserRole + 1, "System Monitor")
+        sysmon_widget = self._make_sysmon_widget()
+        sysmon_item.setSizeHint(sysmon_widget.sizeHint())
+        self.list_plugins.addItem(sysmon_item)
+        self.list_plugins.setItemWidget(sysmon_item, sysmon_widget)
 
         if not plugins:
             item = QListWidgetItem("No plugins found in plugins/ folder")
@@ -178,23 +187,34 @@ class PluginTab(QWidget):
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(2)
-
-        # Naam + versierij (zelfde structuur als plugin widgets)
         top_row = QHBoxLayout()
         lbl_name = QLabel("📡  NDI Monitor")
         lbl_name.setStyleSheet("color:#fff; font-weight:bold; font-size:12px; border:none; background:transparent;")
         lbl_ver = QLabel("Built-in")
         lbl_ver.setStyleSheet("color:#666; font-size:10px; border:none; background:transparent;")
-        top_row.addWidget(lbl_name)
-        top_row.addStretch()
-        top_row.addWidget(lbl_ver)
+        top_row.addWidget(lbl_name); top_row.addStretch(); top_row.addWidget(lbl_ver)
         layout.addLayout(top_row)
-
-        # Status rij (zelfde hoogte als andere plugins)
         lbl_status = QLabel("● Ready")
         lbl_status.setStyleSheet("color:#9b59b6; font-size:10px; border:none; background:transparent;")
         layout.addWidget(lbl_status)
+        return frame
 
+    def _make_sysmon_widget(self) -> QFrame:
+        frame = QFrame()
+        frame.setStyleSheet("QFrame { background:#1a1a1a; border-radius:4px; border:1px solid #2a2a2a; }")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(2)
+        top_row = QHBoxLayout()
+        lbl_name = QLabel("📊  System Monitor")
+        lbl_name.setStyleSheet("color:#fff; font-weight:bold; font-size:12px; border:none; background:transparent;")
+        lbl_ver = QLabel("Built-in")
+        lbl_ver.setStyleSheet("color:#666; font-size:10px; border:none; background:transparent;")
+        top_row.addWidget(lbl_name); top_row.addStretch(); top_row.addWidget(lbl_ver)
+        layout.addLayout(top_row)
+        lbl_status = QLabel("● CPU · GPU · RAM · Network")
+        lbl_status.setStyleSheet("color:#00d5ff; font-size:10px; border:none; background:transparent;")
+        layout.addWidget(lbl_status)
         return frame
 
     def _add_plugin_item(self, plugin_dict):

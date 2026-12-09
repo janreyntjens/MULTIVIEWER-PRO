@@ -1888,6 +1888,21 @@ class TileWidget(QFrame):
             self.load_content()
             return
 
+        # System Monitor is een ingebouwde dashboard-plugin
+        if plugin_id == "__sysmon__":
+            sysmon = getattr(self.parent_app, "sysmon", None)
+            if sysmon and sysmon._sysmon_url if hasattr(sysmon, '_sysmon_url') else False:
+                url = sysmon._sysmon_url
+            elif sysmon:
+                url = sysmon.proxy_url or sysmon.start()
+            else:
+                url = ""
+            if url:
+                self.data["url"] = url
+                self.has_loaded_once = False
+                self.load_content()
+            return
+
         plugin_mgr = getattr(self.parent_app, "plugin_manager", None)
         if not plugin_mgr:
             return
