@@ -1,14 +1,57 @@
 """
 Plugin Tab
-Toont ontdekte plugins en laat ze met één klik openen als bron in Multiviewer.
+Toont ontdekte plugins en laat ze met één klik of via drag-and-drop openen.
+Plugins zijn draggable naar het grid, net zoals SCAN en APPS.
 """
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QListWidget, QListWidgetItem, QSizePolicy, QFrame
+    QListWidget, QListWidgetItem, QSizePolicy, QFrame, QAbstractItemView
 )
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, QThread, Signal, QPoint, QRect, QMimeData
+from PySide6.QtGui import QColor, QDrag, QPixmap, QPainter, QFont
+
+from ui.widgets import ScanListWidget
+
+
+class PluginDragListWidget(QListWidget):
+    """QListWidget met drag support voor plugin-items → grid."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setDragEnabled(True)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+
+    def startDrag(self, supportedActions):
+        items = self.selectedItems()
+        if not items:
+            return
+        item = items[0]
+        plugin_id = item.data(Qt.UserRole)
+        label    = item.data(Qt.UserRole + 1) or plugin_id or "Plugin"
+        if not plugin_id:
+            return
+
+        payload = f"plugin://{plugin_id}|{label}"
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData("application/x-multiviewer-new-url", payload.encode("utf-8"))
+        drag.setMimeData(mime)
+
+        px = QPixmap(160, 30)
+        px.fill(Qt.transparent)
+        p = QPainter(px)
+        p.setBrush(QColor("#1f3a4d"))
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(0, 0, 160, 30, 4, 4)
+        p.setPen(QColor("#00d5ff"))
+        p.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        p.drawText(QRect(0, 0, 160, 30), Qt.AlignCenter, label)
+        p.end()
+
+        drag.setPixmap(px)
+        drag.setHotSpot(QPoint(80, 15))
+        drag.exec(Qt.DropAction.CopyAction)
 
 
 class _PluginStartWorker(QThread):
@@ -33,15 +76,17 @@ class _PluginStartWorker(QThread):
 
 class PluginTab(QWidget):
     """
-    Sidebar-tab die alle plugins uit de plugins/ map toont.
-    Klik '+ Open in Multiviewer' → plugin start → bron verschijnt in de sidebar.
+    Sidebar-tab die alle plugins toont.
+    - Externe plugins (Helios, LED Logger): klik of sleep naar grid
+    - NDI Monitor: sleep naar grid → rechtermuisklik om stream te kiezen
+    - NDI Sources: sleep direct naar grid
     """
 
     def __init__(self, parent_app):
         super().__init__()
         self.parent_app = parent_app
         self.plugin_manager = parent_app.plugin_manager
-        self._workers = []  # Bewaar referenties zodat QThread niet GC'd wordt
+        self._workers = []
         self._init_ui()
         self._connect_signals()
         self.plugin_manager.discover()
@@ -68,11 +113,12 @@ class PluginTab(QWidget):
         btn_refresh.clicked.connect(self.plugin_manager.discover)
         layout.addWidget(btn_refresh)
 
-        lbl = QLabel("Plugins:")
-        lbl.setStyleSheet("color: #eee; font-weight: bold; margin-top: 5px;")
-        layout.addWidget(lbl)
+        hint = QLabel("⟵ Sleep naar het grid")
+        hint.setStyleSheet("color:#555; font-size:10px; margin-bottom:2px;")
+        layout.addWidget(hint)
 
-        self.list_plugins = QListWidget()
+        # PluginDragListWidget: items zijn draggable naar het grid
+        self.list_plugins = PluginDragListWidget()
         self.list_plugins.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_plugins.setStyleSheet("""
             QListWidget {
@@ -80,7 +126,7 @@ class PluginTab(QWidget):
                 border-radius: 4px; outline: 0;
             }
             QListWidget::item { background: transparent; border: none; padding: 0; margin: 2px 0; }
-            QListWidget::item:selected { background: transparent; }
+            QListWidget::item:selected { background: #1f3a4d; border: 1px solid #00d5ff; }
         """)
         layout.addWidget(self.list_plugins, 1)
 
@@ -91,8 +137,12 @@ class PluginTab(QWidget):
             sep.setStyleSheet("color:#eee; font-weight:bold; margin-top:8px; border-top:1px solid #333; padding-top:8px;")
             layout.addWidget(sep)
 
-            self.list_ndi = QListWidget()
-            self.list_ndi.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            hint_ndi = QLabel("⟵ Sleep naar het grid")
+            hint_ndi.setStyleSheet("color:#555; font-size:10px; margin-bottom:2px;")
+            layout.addWidget(hint_ndi)
+
+            # ScanListWidget: ingebouwde drag support
+            self.list_ndi = ScanListWidget()
             self.list_ndi.setMaximumHeight(160)
             self.list_ndi.setStyleSheet("""
                 QListWidget { background:rgba(0,0,0,0.3); border:1px solid #333; border-radius:4px; outline:0; }
@@ -101,18 +151,6 @@ class PluginTab(QWidget):
                 QListWidget::item:selected { background:#2a1a3a; border:1px solid #9b59b6; }
             """)
             layout.addWidget(self.list_ndi)
-
-            btn_ndi_add = QPushButton("+ NDI bron toevoegen aan Sources")
-            btn_ndi_add.setFixedHeight(30)
-            btn_ndi_add.setStyleSheet("""
-                QPushButton { background:#1a1a2a; color:#9b59b6; border:1px solid #9b59b6; border-radius:4px; font-size:11px; font-weight:bold; }
-                QPushButton:hover { background:#2a1a3a; color:white; }
-                QPushButton:disabled { background:#111; color:#444; border-color:#333; }
-            """)
-            btn_ndi_add.clicked.connect(self._add_ndi_source)
-            layout.addWidget(btn_ndi_add)
-            self._btn_ndi_add = btn_ndi_add
-            self._no_ndi_lbl = None
         else:
             lbl = QLabel("NDI niet beschikbaar (pip install ndi-python)")
             lbl.setStyleSheet("color:#555; font-size:11px; margin-top:5px;")
@@ -133,6 +171,17 @@ class PluginTab(QWidget):
 
     def _populate_list(self, plugins):
         self.list_plugins.clear()
+
+        # NDI Monitor altijd als eerste item tonen (als NDI beschikbaar)
+        from services.ndi_manager import ndi_available
+        if ndi_available():
+            ndi_item = QListWidgetItem("📡  NDI Monitor")
+            ndi_item.setData(Qt.UserRole, "__ndi_monitor__")
+            ndi_item.setData(Qt.UserRole + 1, "NDI Monitor")
+            ndi_item.setToolTip("Sleep naar grid → rechtermuisklik om stream te kiezen")
+            ndi_item.setForeground(QColor("#9b59b6"))
+            self.list_plugins.addItem(ndi_item)
+
         if not plugins:
             item = QListWidgetItem("Geen plugins gevonden in plugins/ map")
             item.setForeground(QColor("#888"))
@@ -144,8 +193,8 @@ class PluginTab(QWidget):
 
     def _add_plugin_item(self, plugin_dict):
         item = QListWidgetItem()
-        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
         item.setData(Qt.UserRole, plugin_dict["id"])
+        item.setData(Qt.UserRole + 1, plugin_dict.get("tile_label") or plugin_dict["name"])
         widget = self._make_plugin_widget(plugin_dict)
         item.setSizeHint(widget.sizeHint())
         self.list_plugins.addItem(item)
@@ -290,7 +339,9 @@ class PluginTab(QWidget):
             return
         for name in source_names:
             item = QListWidgetItem(f"📡  {name}")
-            item.setData(Qt.UserRole, name)
+            # ScanListWidget verwacht url in UserRole, label in UserRole+1
+            item.setData(Qt.UserRole, f"ndi://{name}")
+            item.setData(Qt.UserRole + 1, name)
             self.list_ndi.addItem(item)
 
     def _add_ndi_source(self):

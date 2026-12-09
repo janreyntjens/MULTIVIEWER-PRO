@@ -1079,11 +1079,32 @@ class TileWidget(QFrame):
 
             # NDI stream: via NdiManager → lokale MJPEG proxy
             elif url.lower().startswith("ndi://"):
-                    source_name = url[6:]  # strip "ndi://"
-                    ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
-                    if ndi_mgr and source_name:
-                        url = ndi_mgr.get_proxy_url(source_name) or url
-                # Als stream_manager niet beschikbaar: url onveranderd laten (zal niet laden)
+                source_name = url[6:]  # strip "ndi://"
+                if not source_name:
+                    # NDI Monitor placeholder - toon instructie
+                    if hasattr(self, 'stack'):
+                        self.stack.setCurrentIndex(0)
+                    if hasattr(self, 'webview'):
+                        self.webview.setHtml(
+                            "<html><body style='background:#111; color:#aaa; font-family:sans-serif;"
+                            "display:flex; align-items:center; justify-content:center; height:100vh; margin:0;'>"
+                            "<div style='text-align:center;'>"
+                            "<div style='font-size:40px; margin-bottom:12px;'>&#128225;</div>"
+                            "<div style='font-size:13px; font-weight:bold;'>NDI Monitor</div>"
+                            "<div style='font-size:11px; margin-top:8px; color:#555;'>"
+                            "Rechtermuisklik om een stream te kiezen</div>"
+                            "</div></body></html>", __import__('PySide6.QtCore', fromlist=['QUrl']).QUrl()
+                        )
+                    return
+                ndi_mgr = getattr(self.parent_app, "ndi_manager", None)
+                if ndi_mgr:
+                    url = ndi_mgr.get_proxy_url(source_name) or url
+
+            # Plugin: start plugin async en laad de resulterende URL
+            elif url.lower().startswith("plugin://"):
+                plugin_id = url[9:]  # strip "plugin://"
+                self._start_plugin_for_tile(plugin_id)
+                return
 
             # Show webview
             if hasattr(self, 'stack'):
@@ -1739,6 +1760,39 @@ class TileWidget(QFrame):
 
         if hasattr(self, 'webview'):
             self.webview.reload()
+
+    def _start_plugin_for_tile(self, plugin_id: str):
+        """Start een plugin async en update de tile URL zodra hij klaar is."""
+        plugin_mgr = getattr(self.parent_app, "plugin_manager", None)
+        if not plugin_mgr:
+            return
+        self.show_searching_state()
+        from ui.plugin_tab import _PluginStartWorker
+        worker = _PluginStartWorker(plugin_mgr, plugin_id)
+        self._plugin_workers = getattr(self, "_plugin_workers", [])
+        tile_ref = self
+
+        def on_succeeded(pid):
+            if pid != plugin_id:
+                return
+            plugin = plugin_mgr.get_plugin(pid)
+            if plugin:
+                if plugin.display_mode == "window":
+                    tile_ref.data["url"] = "native://0"
+                else:
+                    tile_ref.data["url"] = plugin.url or f"plugin://{pid}"
+            tile_ref.has_loaded_once = False
+            tile_ref.load_content()
+
+        def on_failed(pid, msg):
+            if pid == plugin_id:
+                tile_ref.parent_app.update_status(f"[Plugin] {msg}")
+
+        worker.succeeded.connect(on_succeeded)
+        worker.failed.connect(on_failed)
+        worker.finished.connect(lambda: tile_ref._plugin_workers.remove(worker) if worker in tile_ref._plugin_workers else None)
+        self._plugin_workers.append(worker)
+        worker.start()
 
     def show_context_menu(self, pos):
         from PySide6.QtWidgets import QMenu, QDialog
