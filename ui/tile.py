@@ -169,6 +169,19 @@ class DropWebEngineView(QWebEngineView):
             event.acceptProposedAction()
         else: super().dragEnterEvent(event)
 
+    def contextMenuEvent(self, event):
+        """Vervang browser contextmenu door het tile's eigen menu."""
+        tile = self.parent_tile_widget
+        if tile and hasattr(tile, "show_context_menu"):
+            # Converteer naar header-lokale positie zodat show_context_menu correct werkt
+            global_pos = self.mapToGlobal(event.pos())
+            if hasattr(tile, "header"):
+                local_pos = tile.header.mapFromGlobal(global_pos)
+                tile.show_context_menu(local_pos)
+            else:
+                tile.show_context_menu(event.pos())
+        event.accept()  # Voorkom browser contextmenu
+
     def dragMoveEvent(self, event):
         if event.mimeData().hasFormat("application/x-multiviewer-tile") or \
            event.mimeData().hasFormat("application/x-multiviewer-grid-tile") or \
