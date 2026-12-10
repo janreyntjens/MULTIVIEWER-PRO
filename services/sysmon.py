@@ -164,7 +164,8 @@ function updateDash(d){
   if(!built){ buildDash(d); return; }
   if(d.cpu_total!==undefined) setBar('cpu', d.cpu_total, d.cpu_total.toFixed(0)+'%');
   (d.gpus||[]).forEach((g,i)=>{
-    setBar('gpu'+i, g.load, g.load.toFixed(0)+'%');
+    setBar('gpu'+i, g.load_ok ? g.load : 0,
+           g.load_ok ? g.load.toFixed(0)+'%' : 'N/A');
     if(g.mem_total>0) setBar('vram'+i, g.mem_used/g.mem_total*100, g.mem_used+'/'+ g.mem_total+'M');
   });
   if(d.ram) setBar('ram', d.ram.pct, (d.ram.used/1024).toFixed(1)+'/'+(d.ram.total/1024).toFixed(1)+'GB');
@@ -318,21 +319,25 @@ class SysmonServer:
             is_nvidia = any(kw in name_lower for kw in ("nvidia", "geforce", "rtx", "gtx", "quadro", "tesla"))
 
             if is_nvidia:
-                # Zoek NVIDIA match op naam
                 nd = None
                 for nn, nd_data in nvidia_data.items():
                     if nn in name_lower or name_lower[:15] in nn:
                         nd = nd_data
                         break
                 if nd:
-                    result.append({"name": name[:20], "load": nd["load"],
+                    result.append({"name": name[:20], "load": nd["load"], "load_ok": True,
                                    "mem_used": nd["mem_used"], "mem_total": nd["mem_total"]})
                     continue
 
-            # Niet-NVIDIA of geen nvidia-smi match: gebruik typeperf
-            load = tp_loads.get(phys_idx, 0.0)
-            result.append({"name": name[:20], "load": round(load, 1),
-                           "mem_used": 0, "mem_total": vram_mb})
+            # Niet-NVIDIA: probeer typeperf (werkt als er actieve 3D-processen zijn)
+            load = tp_loads.get(phys_idx, None)
+            result.append({
+                "name":     name[:20],
+                "load":     round(load, 1) if load is not None else 0,
+                "load_ok":  load is not None,  # False = geen data via standaard API
+                "mem_used": 0,
+                "mem_total": vram_mb,
+            })
 
         # Fallback: als WMIC niets gaf maar nvidia-smi wel
         if not result and nvidia_data:
