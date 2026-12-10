@@ -3746,6 +3746,7 @@ class MultiViewerApp(QMainWindow):
 
         lbl_ndi = QLabel("NDI")
         lbl_ndi.setFixedWidth(30)
+        lbl_ndi.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_ndi.setStyleSheet("font-size: 10px; color: #9b59b6;")
         
         header_layout.addWidget(lbl_vis)
@@ -3796,10 +3797,8 @@ class MultiViewerApp(QMainWindow):
                 cb_ndi.setChecked(is_ndi)
                 cb_ndi.toggled.connect(lambda checked, k=key: self.toggle_preset_ndi(k, checked))
                 
-                # KLEUR BEPALEN — NDI heeft prioriteit (paars), dan geel/groen
-                if is_ndi:
-                    status_color = "#9b59b6"   # PAARS — NDI actief (live output)
-                elif is_vis and is_int:
+                # KLEUR BEPALEN — originele logica behouden
+                if is_vis and is_int:
                     status_color = "#ffcc00"   # GEEL — Visible + Interactive
                 elif is_vis:
                     status_color = "#00ff00"   # GROEN — Visible
@@ -3812,13 +3811,24 @@ class MultiViewerApp(QMainWindow):
                 lbl_text = QLabel(f"{key}: (Empty)")
                 lbl_text.setStyleSheet("color: #555;")
             
-            # Stijl toepassen op het bolletje
+            # Hoofd-statusbolletje (groen/geel/grijs)
             lbl_status.setStyleSheet(f"background-color: {status_color}; border-radius: 5px; border: 1px solid #444;")
-            
+
+            # Paars NDI badge — verschijnt NAAST het bolletje als NDI actief is
+            lbl_ndi_badge = QLabel("📡")
+            lbl_ndi_badge.setFixedSize(16, 16)
+            lbl_ndi_badge.setStyleSheet(
+                "background:#2a0a3a; color:#c880ff; border:1px solid #9b59b6; "
+                "border-radius:3px; font-size:10px; padding:0px;"
+            )
+            lbl_ndi_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_ndi_badge.setVisible(is_ndi if key in presets else False)
+
             row_layout.addWidget(cb_visible)
             row_layout.addWidget(cb_interact)
             row_layout.addWidget(cb_ndi)
             row_layout.addWidget(lbl_status)
+            row_layout.addWidget(lbl_ndi_badge)
             row_layout.addWidget(lbl_text)
             row_layout.addStretch()
             self.web_list_layout.addWidget(row)
