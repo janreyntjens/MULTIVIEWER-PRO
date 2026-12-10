@@ -280,17 +280,136 @@ class SysmonServer:
         return stats
 
     def _get_gpu_stats(self):
+        """
+        Detecteer alle GPU's op de machine — werkt voor NVIDIA, AMD, Intel.
+        1. WMIC: lijst van alle fysieke GPU's (naam + VRAM)
+        2. nvidia-smi: nauwkeurige load/VRAM voor NVIDIA
+        3. typeperf: GPU Engine load voor alle andere vendors (AMD, Intel)
+        """
+        # Stap 1: alle GPU's via WMIC
+        wmic_gpus = self._get_wmic_gpus()
+
+        # Stap 2: NVIDIA data (nauwkeurig)
+        nvidia_data = {}
         try:
-            r = subprocess.run(["nvidia-smi","--query-gpu=name,utilization.gpu,memory.used,memory.total",
-                                "--format=csv,noheader,nounits"],capture_output=True,text=True,timeout=2)
-            if r.returncode != 0: return []
+            r = subprocess.run(
+                ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=2
+            )
+            if r.returncode == 0:
+                for line in r.stdout.strip().splitlines():
+                    p = [x.strip() for x in line.split(",")]
+                    if len(p) == 4:
+                        nvidia_data[p[0].lower()] = {
+                            "load": float(p[1]), "mem_used": int(p[2]), "mem_total": int(p[3])
+                        }
+        except Exception:
+            pass
+
+        # Stap 3: typeperf load per GPU-index (phys_N) voor niet-NVIDIA
+        tp_loads = self._get_typeperf_gpu_loads()
+
+        result = []
+        for phys_idx, (name, vram_mb) in enumerate(wmic_gpus):
+            name_lower = name.lower()
+            is_nvidia = any(kw in name_lower for kw in ("nvidia", "geforce", "rtx", "gtx", "quadro", "tesla"))
+
+            if is_nvidia:
+                # Zoek NVIDIA match op naam
+                nd = None
+                for nn, nd_data in nvidia_data.items():
+                    if nn in name_lower or name_lower[:15] in nn:
+                        nd = nd_data
+                        break
+                if nd:
+                    result.append({"name": name[:20], "load": nd["load"],
+                                   "mem_used": nd["mem_used"], "mem_total": nd["mem_total"]})
+                    continue
+
+            # Niet-NVIDIA of geen nvidia-smi match: gebruik typeperf
+            load = tp_loads.get(phys_idx, 0.0)
+            result.append({"name": name[:20], "load": round(load, 1),
+                           "mem_used": 0, "mem_total": vram_mb})
+
+        # Fallback: als WMIC niets gaf maar nvidia-smi wel
+        if not result and nvidia_data:
+            for nd in nvidia_data.values():
+                result.append(nd)
+
+        return result
+
+    def _get_wmic_gpus(self):
+        """Haal alle fysieke GPU's op via WMIC (Windows), filter virtuele devices."""
+        try:
+            r = subprocess.run(
+                ["wmic", "path", "win32_VideoController", "get", "Name,AdapterRAM"],
+                capture_output=True, text=True, timeout=3
+            )
             gpus = []
-            for line in r.stdout.strip().splitlines():
-                p = [x.strip() for x in line.split(",")]
-                if len(p)==4:
-                    gpus.append({"name":p[0],"load":float(p[1]),"mem_used":int(p[2]),"mem_total":int(p[3])})
+            skip_kw = ("idd device", "remote", "virtual", "vmware", "basic display",
+                       "microsoft", "projector", "indirect")
+            for line in r.stdout.splitlines()[1:]:
+                line = line.strip()
+                if not line:
+                    continue
+                parts = line.split()
+                if len(parts) >= 2:
+                    try:
+                        ram = int(parts[0])
+                        name = " ".join(parts[1:])
+                    except ValueError:
+                        name = line
+                        ram = 0
+                    if any(kw in name.lower() for kw in skip_kw):
+                        continue
+                    vram_mb = max(0, round(ram / 1024 / 1024))
+                    gpus.append((name.strip(), vram_mb))
             return gpus
-        except Exception: return []
+        except Exception:
+            return []
+
+    def _get_typeperf_gpu_loads(self):
+        """GPU load per phys_N index via Windows Performance Counters (alle vendors)."""
+        try:
+            # Beschikbare 3D counters ophalen
+            r = subprocess.run(["typeperf", "-qx", "GPU Engine"],
+                               capture_output=True, text=True, timeout=3)
+            if r.returncode != 0:
+                return {}
+
+            counters_3d = []
+            for line in r.stdout.splitlines():
+                if "engtype_3D" in line and "Utilization Percentage" in line:
+                    import re as _re
+                    m = _re.search(r"phys_(\d+)", line)
+                    if m:
+                        counters_3d.append((line.strip(), int(m.group(1))))
+
+            if not counters_3d:
+                return {}
+
+            # Sample 1 keer
+            r2 = subprocess.run(
+                ["typeperf"] + [c[0] for c in counters_3d] + ["-sc", "1"],
+                capture_output=True, text=True, timeout=5
+            )
+            lines = [l for l in r2.stdout.splitlines() if l and not l.startswith("(")]
+            if len(lines) < 2:
+                return {}
+
+            values = lines[-1].split(",")
+            phys_loads: dict = {}
+            for i, (_, phys_idx) in enumerate(counters_3d):
+                try:
+                    val = float(values[i + 1].strip().strip('"'))
+                    phys_loads.setdefault(phys_idx, []).append(val)
+                except (ValueError, IndexError):
+                    pass
+
+            return {idx: min(100.0, sum(v)) for idx, v in phys_loads.items()}
+        except Exception:
+            return {}
 
     def _get_net_stats(self):
         if not self._stable_nics: return []
