@@ -163,6 +163,8 @@ class _MjpegHandler(BaseHTTPRequestHandler):
             end   = buf.find(b"\xff\xd9", start if start != -1 else 0)
             if start != -1 and end != -1 and end > start:
                 frame = buf[start:end+2]; buf = buf[end+2:]
+                # Buffer laatste frame voor PresetNdiCompositor
+                type(self).proxy._latest_jpeg = frame
                 try:
                     self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
                 except (BrokenPipeError, ConnectionResetError, OSError): break

@@ -267,15 +267,151 @@ class NdiSender(QObject):
             print(f"[NDI Sender] Frame fout: {e}")
 
 
+class PresetNdiCompositor(QObject):
+    """
+    Compositeert tiles van een opgeslagen preset in een 1920×1080 frame
+    en stuurt dit uit als NDI stream — onafhankelijk van de actieve preset.
+
+    Bronnen per tile (prioriteit):
+      1. RTSP tile  → proxy._latest_jpeg  (altijd live)
+      2. Tile op grid → widget.grab()
+      3. Fallback    → donker zwart vlak
+    """
+
+    OUTPUT_W = 1920
+    OUTPUT_H = 1080
+
+    def __init__(self, preset_key: str, preset_data: dict,
+                 parent_app, stream_name: str, parent=None):
+        super().__init__(parent)
+        self.preset_key  = preset_key
+        self.preset_data = preset_data
+        self.parent_app  = parent_app
+        self.stream_name = stream_name
+        self._sender     = None
+        self._timer      = QTimer(self)
+        self._timer.timeout.connect(self._send_frame)
+        self.is_running  = False
+
+    def start(self) -> bool:
+        if not HAS_NDI:
+            return False
+        ndi.initialize()
+        desc = ndi.SendCreate()
+        desc.ndi_name = self.stream_name
+        self._sender = ndi.send_create(desc)
+        if not self._sender:
+            return False
+        self.is_running = True
+        self._timer.start(40)   # 25 fps
+        print(f"[PresetNDI] Start: {self.stream_name}")
+        return True
+
+    def stop(self):
+        self.is_running = False
+        self._timer.stop()
+        if self._sender:
+            try:
+                ndi.send_destroy(self._sender)
+            except Exception:
+                pass
+            self._sender = None
+        print(f"[PresetNDI] Stop: {self.stream_name}")
+
+    def update_preset_data(self, new_data: dict):
+        """Ververs preset data na een save."""
+        self.preset_data = new_data
+
+    def _send_frame(self):
+        if not self.is_running or not self._sender:
+            return
+        try:
+            from PySide6.QtGui import QImage
+            img = self._compose()
+            if img is None:
+                return
+            image = img.convertToFormat(QImage.Format.Format_ARGB32)
+            w, h  = image.width(), image.height()
+            ptr   = image.constBits()
+            arr   = np.frombuffer(ptr, dtype=np.uint8).reshape(h, w, 4)
+            vf = ndi.VideoFrameV2()
+            vf.xres = w; vf.yres = h
+            vf.FourCC = ndi.FOURCC_VIDEO_TYPE_BGRA
+            vf.frame_rate_N = 25; vf.frame_rate_D = 1
+            vf.data = np.ascontiguousarray(arr)
+            ndi.send_send_video_v2(self._sender, vf)
+        except Exception as e:
+            print(f"[PresetNDI] Frame fout: {e}")
+
+    def _compose(self):
+        from PySide6.QtGui import QImage, QPainter, QColor
+        from PySide6.QtCore import QRect
+
+        rows = self.preset_data.get("layout_rows", 3)
+        cols = self.preset_data.get("layout_cols", 3)
+        tw   = self.OUTPUT_W // cols
+        th   = self.OUTPUT_H // rows
+
+        out = QImage(self.OUTPUT_W, self.OUTPUT_H, QImage.Format.Format_ARGB32)
+        out.fill(QColor("#111111"))
+        p = QPainter(out)
+
+        for tile in self.preset_data.get("tiles", []):
+            slot = tile.get("slot", -1)
+            if slot < 0:
+                continue
+            sr = tile.get("span_rows", 1)
+            sc = tile.get("span_cols", 1)
+            row, col = slot // cols, slot % cols
+            x, y = col * tw, row * th
+            w, h  = tw * sc, th * sr
+            url   = tile.get("url", "")
+
+            frame = self._frame_for_tile(url, tile)
+            if frame and not frame.isNull():
+                p.drawImage(QRect(x, y, w, h), frame)
+            else:
+                p.fillRect(x, y, w, h, QColor("#1a1a1a"))
+
+        p.end()
+        return out
+
+    def _frame_for_tile(self, url: str, tile_data: dict):
+        from PySide6.QtGui import QImage
+
+        # 1. RTSP → proxy buffer (altijd live, geen QWebEngineView nodig)
+        if url.lower().startswith("rtsp://"):
+            sm = getattr(self.parent_app, "stream_manager", None)
+            if sm:
+                proxy = sm._proxies.get(url)
+                if proxy and proxy._latest_jpeg:
+                    img = QImage()
+                    img.loadFromData(proxy._latest_jpeg)
+                    return img
+
+        # 2. Tile staat op de main grid → grab widget
+        cfg_tiles = self.parent_app.cfg.get("tiles", [])
+        tile_inst = getattr(self.parent_app, "tile_instances", [])
+        label = tile_data.get("label", "")
+        for i, ct in enumerate(cfg_tiles):
+            if ct.get("url") == url and ct.get("label") == label and ct.get("slot", -1) >= 0:
+                if i < len(tile_inst):
+                    px = tile_inst[i].grab()
+                    return px.toImage()
+
+        return None
+
+
 class NdiManager(QObject):
-    """Beheert NDI bronontdekking en NdiProxy instanties."""
+    """Beheert NDI bronontdekking, NdiProxy instanties en PresetNdiCompositors."""
 
     sources_updated = Signal(list)
 
     def __init__(self):
         super().__init__()
         self._proxies = {}
-        self._senders: Dict[str, NdiSender] = {}  # name → NdiSender
+        self._senders: Dict[str, NdiSender] = {}
+        self._compositors: Dict[str, PresetNdiCompositor] = {}  # preset_key → compositor
         self._sources = []
         self._finder = None
         self._initialized = False
@@ -328,6 +464,30 @@ class NdiManager(QObject):
         print("[NdiManager] NDI proxy gestart:", source_name)
         return proxy.proxy_url
 
+    def toggle_preset_ndi(self, preset_key: str, preset_data: dict,
+                          parent_app, enable: bool) -> bool:
+        """Start of stop NDI output van een preset via PresetNdiCompositor."""
+        if not enable:
+            comp = self._compositors.pop(preset_key, None)
+            if comp:
+                comp.stop()
+            return False
+
+        if preset_key in self._compositors:
+            # Ververs preset data (bijv. na save)
+            self._compositors[preset_key].update_preset_data(preset_data)
+            return True
+
+        name = f"MULTIVIEWER: Preset {preset_data.get('name', preset_key)}"
+        comp = PresetNdiCompositor(preset_key, preset_data, parent_app, name, parent=self)
+        if comp.start():
+            self._compositors[preset_key] = comp
+            return True
+        return False
+
+    def is_preset_ndi_active(self, preset_key: str) -> bool:
+        return preset_key in self._compositors and self._compositors[preset_key].is_running
+
     def toggle_sender(self, name: str, widget) -> bool:
         """
         Start of stop een NDI output stream voor het opgegeven widget.
@@ -354,6 +514,10 @@ class NdiManager(QObject):
         for sender in list(self._senders.values()):
             sender.stop()
         self._senders.clear()
+        # Stop alle preset compositors
+        for comp in list(self._compositors.values()):
+            comp.stop()
+        self._compositors.clear()
         if self._finder and HAS_NDI:
             try:
                 ndi.find_destroy(self._finder)

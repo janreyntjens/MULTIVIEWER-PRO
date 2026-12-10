@@ -3544,7 +3544,8 @@ class MultiViewerApp(QMainWindow):
             "tiles": tiles_snapshot,
             "grid_layout": grid_layout,
             "web_visible": was_visible,
-            "web_interactive": was_interactive
+            "web_interactive": was_interactive,
+            "ndi_enabled": self.cfg["presets"].get(key, {}).get("ndi_enabled", False) if key in self.cfg.get("presets", {}) else False,
         }
         
         self.active_preset_id = key
@@ -3764,6 +3765,10 @@ class MultiViewerApp(QMainWindow):
             cb_interact = QCheckBox()
             cb_interact.setFixedWidth(35)
             cb_interact.setToolTip("Enable interaction (scrolling/clicking)")
+
+            cb_ndi = QCheckBox()
+            cb_ndi.setFixedWidth(30)
+            cb_ndi.setToolTip("📡 NDI output — sends this preset as NDI stream continuously")
             
             # HET BOLLETJE
             lbl_status = QLabel()
@@ -3781,6 +3786,10 @@ class MultiViewerApp(QMainWindow):
                 
                 cb_interact.setChecked(is_int)
                 cb_interact.toggled.connect(lambda checked, k=key: self.toggle_web_interactive(k, checked))
+
+                is_ndi = presets[key].get("ndi_enabled", False)
+                cb_ndi.setChecked(is_ndi)
+                cb_ndi.toggled.connect(lambda checked, k=key: self.toggle_preset_ndi(k, checked))
                 
                 # KLEUR BEPALEN
                 if is_vis:
@@ -3802,12 +3811,31 @@ class MultiViewerApp(QMainWindow):
             
             row_layout.addWidget(cb_visible)
             row_layout.addWidget(cb_interact)
-            row_layout.addWidget(lbl_status) # Bolletje toevoegen
+            row_layout.addWidget(cb_ndi)
+            row_layout.addWidget(lbl_status)
             row_layout.addWidget(lbl_text)
             row_layout.addStretch()
             self.web_list_layout.addWidget(row)
 
     # NIEUWE FUNCTIE (plaats deze direct onder refresh_web_tab_ui)
+    def toggle_preset_ndi(self, key: str, checked: bool):
+        """Start of stop NDI output voor een preset via PresetNdiCompositor."""
+        ndi_mgr = getattr(self, "ndi_manager", None)
+        if not ndi_mgr:
+            self.update_status("NDI niet beschikbaar")
+            return
+        if key not in self.cfg.get("presets", {}):
+            return
+        preset_data = self.cfg["presets"][key]
+        preset_data["ndi_enabled"] = checked
+        self.mark_dirty()
+        active = ndi_mgr.toggle_preset_ndi(key, preset_data, self, checked)
+        preset_name = preset_data.get("name", f"Preset {key}")
+        if active:
+            self.update_status(f"📡 NDI Preset '{preset_name}' — stream gestart")
+        else:
+            self.update_status(f"NDI Preset '{preset_name}' — stream gestopt")
+
     def toggle_web_interactive(self, key, checked):
         if "presets" in self.cfg and key in self.cfg["presets"]:
             # 1. Update de data
