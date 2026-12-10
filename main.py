@@ -3764,7 +3764,7 @@ class MultiViewerApp(QMainWindow):
         header_layout.addWidget(lbl_vis)
         header_layout.addWidget(lbl_int)
         header_layout.addWidget(lbl_ndi)
-        header_layout.addSpacing(15)  # Ruimte voor het bolletje
+        header_layout.addSpacing(10)  # Ruimte voor het bolletje (10px dot = 10px spacing)
         header_layout.addWidget(QLabel("Status / Preset"))
         header_layout.addStretch()
         self.web_list_layout.addWidget(header_row)
@@ -3820,6 +3820,7 @@ class MultiViewerApp(QMainWindow):
             else:
                 cb_visible.setEnabled(False)
                 cb_interact.setEnabled(False)
+                cb_ndi.setEnabled(False)
                 lbl_text = QLabel(f"{key}: (Empty)")
                 lbl_text.setStyleSheet("color: #555;")
             
