@@ -3743,9 +3743,14 @@ class MultiViewerApp(QMainWindow):
         lbl_int = QLabel("Inter.")
         lbl_int.setFixedWidth(35)
         lbl_int.setStyleSheet("font-size: 10px; color: #888;")
+
+        lbl_ndi = QLabel("NDI")
+        lbl_ndi.setFixedWidth(30)
+        lbl_ndi.setStyleSheet("font-size: 10px; color: #9b59b6;")
         
         header_layout.addWidget(lbl_vis)
         header_layout.addWidget(lbl_int)
+        header_layout.addWidget(lbl_ndi)
         header_layout.addSpacing(15) # Ruimte voor het bolletje
         header_layout.addWidget(QLabel("Status / Preset"))
         header_layout.addStretch()
@@ -3791,12 +3796,13 @@ class MultiViewerApp(QMainWindow):
                 cb_ndi.setChecked(is_ndi)
                 cb_ndi.toggled.connect(lambda checked, k=key: self.toggle_preset_ndi(k, checked))
                 
-                # KLEUR BEPALEN
-                if is_vis:
-                    if is_int:
-                        status_color = "#ffcc00" # GEEL (Gedeeld + Interactief)
-                    else:
-                        status_color = "#00ff00" # GROEN (Alleen gedeeld)
+                # KLEUR BEPALEN — NDI heeft prioriteit (paars), dan geel/groen
+                if is_ndi:
+                    status_color = "#9b59b6"   # PAARS — NDI actief (live output)
+                elif is_vis and is_int:
+                    status_color = "#ffcc00"   # GEEL — Visible + Interactive
+                elif is_vis:
+                    status_color = "#00ff00"   # GROEN — Visible
                 
                 name = presets[key].get("name", f"Preset {key}")
                 lbl_text = QLabel(f"<b>{key}:</b> {name}")
