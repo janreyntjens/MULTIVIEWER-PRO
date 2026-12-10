@@ -3764,7 +3764,11 @@ class MultiViewerApp(QMainWindow):
         header_layout.addWidget(lbl_vis)
         header_layout.addWidget(lbl_int)
         header_layout.addWidget(lbl_ndi)
-        header_layout.addSpacing(10)  # Ruimte voor het bolletje (10px dot = 10px spacing)
+        # Gebruik een placeholder widget van dezelfde grootte als het statusbolletje
+        # zodat "Status / Preset" exact uitlijnt met de tekst in de rijen eronder
+        dot_ph = QLabel()
+        dot_ph.setFixedSize(10, 10)
+        header_layout.addWidget(dot_ph)
         header_layout.addWidget(QLabel("Status / Preset"))
         header_layout.addStretch()
         self.web_list_layout.addWidget(header_row)
