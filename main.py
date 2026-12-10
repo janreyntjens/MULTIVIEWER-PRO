@@ -938,9 +938,17 @@ class MultiViewerApp(QMainWindow):
 
         self.preset_input_buffer = ""
         self.preset_input_timer = QTimer(self)
-        self.preset_input_timer.setInterval(800) # 800ms wachttijd om te typen
+        self.preset_input_timer.setInterval(800)
         self.preset_input_timer.setSingleShot(True)
         self.preset_input_timer.timeout.connect(self.execute_buffered_preset)
+
+        # Blink-timer voor NDI-actieve preset bolletjes (500ms)
+        self._web_ndi_dots = {}       # key → (QLabel dot, base_color)
+        self._ndi_blink_state = False
+        self._ndi_blink_timer = QTimer(self)
+        self._ndi_blink_timer.setInterval(500)
+        self._ndi_blink_timer.timeout.connect(self._tick_ndi_blink)
+        self._ndi_blink_timer.start()
         
         self.layout_rows = int(self.cfg.get("layout_rows") or self.cfg.get("layout") or 3)
         self.layout_cols = int(self.cfg.get("layout_cols") or self.cfg.get("layout") or 3)
@@ -3725,6 +3733,7 @@ class MultiViewerApp(QMainWindow):
 
     def refresh_web_tab_ui(self):
         # 1. Eerst de oude lijst leegmaken
+        self._web_ndi_dots = {}  # key → (QLabel, base_color)
         while self.web_list_layout.count():
             item = self.web_list_layout.takeAt(0)
             if item.widget(): item.widget().deleteLater()
@@ -3735,24 +3744,27 @@ class MultiViewerApp(QMainWindow):
         header_row = QWidget()
         header_layout = QHBoxLayout(header_row)
         header_layout.setContentsMargins(5, 2, 5, 2)
-        
+        header_layout.setSpacing(10)  # Zelfde spacing als data-rijen
+
         lbl_vis = QLabel("Vis.")
         lbl_vis.setFixedWidth(30)
+        lbl_vis.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_vis.setStyleSheet("font-size: 10px; color: #888;")
         
         lbl_int = QLabel("Inter.")
         lbl_int.setFixedWidth(35)
+        lbl_int.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_int.setStyleSheet("font-size: 10px; color: #888;")
 
         lbl_ndi = QLabel("NDI")
         lbl_ndi.setFixedWidth(30)
         lbl_ndi.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl_ndi.setStyleSheet("font-size: 10px; color: #9b59b6;")
-        
+        lbl_ndi.setStyleSheet("font-size: 10px; color: #888;")
+
         header_layout.addWidget(lbl_vis)
         header_layout.addWidget(lbl_int)
         header_layout.addWidget(lbl_ndi)
-        header_layout.addSpacing(15) # Ruimte voor het bolletje
+        header_layout.addSpacing(15)  # Ruimte voor het bolletje
         header_layout.addWidget(QLabel("Status / Preset"))
         header_layout.addStretch()
         self.web_list_layout.addWidget(header_row)
@@ -3814,26 +3826,49 @@ class MultiViewerApp(QMainWindow):
             # Hoofd-statusbolletje (groen/geel/grijs)
             lbl_status.setStyleSheet(f"background-color: {status_color}; border-radius: 5px; border: 1px solid #444;")
 
-            # Paars NDI badge — verschijnt NAAST het bolletje als NDI actief is
-            lbl_ndi_badge = QLabel("📡")
-            lbl_ndi_badge.setFixedSize(16, 16)
-            lbl_ndi_badge.setStyleSheet(
-                "background:#2a0a3a; color:#c880ff; border:1px solid #9b59b6; "
-                "border-radius:3px; font-size:10px; padding:0px;"
-            )
-            lbl_ndi_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl_ndi_badge.setVisible(is_ndi if key in presets else False)
-
             row_layout.addWidget(cb_visible)
             row_layout.addWidget(cb_interact)
             row_layout.addWidget(cb_ndi)
             row_layout.addWidget(lbl_status)
-            row_layout.addWidget(lbl_ndi_badge)
             row_layout.addWidget(lbl_text)
             row_layout.addStretch()
+
+            # Bewaar dot-referentie voor blink-animatie
+            self._web_ndi_dots[key] = (lbl_status, status_color)
+
             self.web_list_layout.addWidget(row)
 
     # NIEUWE FUNCTIE (plaats deze direct onder refresh_web_tab_ui)
+    def _tick_ndi_blink(self):
+        """Toggle paars/normaal op alle NDI-actieve preset bolletjes."""
+        self._ndi_blink_state = not self._ndi_blink_state
+        presets = self.cfg.get("presets", {})
+
+        # WEB tab dots
+        for key, (lbl, base_color) in list(self._web_ndi_dots.items()):
+            is_ndi = presets.get(key, {}).get("ndi_enabled", False)
+            if not is_ndi:
+                continue
+            try:
+                color = "#9b59b6" if self._ndi_blink_state else base_color
+                lbl.setStyleSheet(f"background-color:{color}; border-radius:5px; border:1px solid #444;")
+            except RuntimeError:
+                pass  # Widget verwijderd (UI rebuild)
+
+        # Preset knoppen in de sidebar
+        for slot_idx, btn in enumerate(self.preset_btns):
+            key = str(slot_idx + 1)
+            if key not in presets:
+                continue
+            if not presets[key].get("ndi_enabled", False):
+                continue
+            is_vis = presets[key].get("web_visible", False)
+            is_int = presets[key].get("web_interactive", False)
+            if self._ndi_blink_state:
+                btn.set_web_status_ndi_blink(True)
+            else:
+                btn.set_web_status(is_vis, is_int)
+
     def toggle_preset_ndi(self, key: str, checked: bool):
         """Start of stop NDI output voor een preset via PresetNdiCompositor."""
         ndi_mgr = getattr(self, "ndi_manager", None)

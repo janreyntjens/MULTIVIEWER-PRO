@@ -128,9 +128,14 @@ class PresetButton(QPushButton):
     def set_web_status(self, visible, interactive):
         new_color = None
         if visible:
-            # Als interactief: GEEL (#ffcc00), anders GROEN (#00ff00)
             new_color = "#ffcc00" if interactive else "#00ff00"
-        
+        if self._web_color != new_color:
+            self._web_color = new_color
+            self.update()
+
+    def set_web_status_ndi_blink(self, blink_on: bool):
+        """Zet het bolletje paars (blink aan) voor NDI-actieve presets."""
+        new_color = "#9b59b6" if blink_on else None
         if self._web_color != new_color:
             self._web_color = new_color
             self.update()
