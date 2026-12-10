@@ -49,7 +49,7 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
   <div id="dash">Loading...</div>
   <div id="status"></div>
 <script>
-const HIST = 60, MAX_NET = 1000;
+const HIST = 60;
 const hist = {};
 
 function getH(key){ if(!hist[key]){hist[key]=[];} return hist[key]; }
@@ -152,8 +152,9 @@ function buildDash(d){
   html += '<h3>Memory</h3>' + row('ram','RAM','ram-fill');
   html += '<h3>Network</h3>';
   (d.net||[]).forEach((n,i)=>{
+    const spd = n.speed_mbps ? ' / '+fmt(n.speed_mbps)+'bps' : '';
     html += row('ni'+i, n.name+' \u2193', 'in-fill');
-    html += row('no'+i, n.name+' \u2191', 'out-fill');
+    html += row('no'+i, n.name+' \u2191'+spd, 'out-fill');
   });
   document.getElementById('dash').innerHTML = html;
   built = true;
@@ -168,8 +169,9 @@ function updateDash(d){
   });
   if(d.ram) setBar('ram', d.ram.pct, (d.ram.used/1024).toFixed(1)+'/'+(d.ram.total/1024).toFixed(1)+'GB');
   (d.net||[]).forEach((n,i)=>{
-    setBar('ni'+i, n.recv_mbps/MAX_NET*100, fmt(n.recv_mbps)+'bps');
-    setBar('no'+i, n.sent_mbps/MAX_NET*100, fmt(n.sent_mbps)+'bps');
+    const spd = n.speed_mbps || 1000;  // max capaciteit adaptor
+    setBar('ni'+i, n.recv_mbps/spd*100, fmt(n.recv_mbps)+'bps');
+    setBar('no'+i, n.sent_mbps/spd*100, fmt(n.sent_mbps)+'bps');
   });
   document.getElementById('status').textContent = new Date().toLocaleTimeString();
 }
@@ -415,7 +417,8 @@ class SysmonServer:
         if not self._stable_nics: return []
         try:
             now = time.monotonic()
-            counters = psutil.net_io_counters(pernic=True)
+            counters  = psutil.net_io_counters(pernic=True)
+            if_stats  = psutil.net_if_stats()   # bevat .speed in Mbps per adapter
             dt = max(0.1, now - self._last_net_time) if self._last_net_time else 1.0
             result = []
             for nic in self._stable_nics:
@@ -425,7 +428,17 @@ class SysmonServer:
                 sent_mbps = max(0, (s.bytes_sent - prev[0]) / dt / 125_000) if prev else 0
                 recv_mbps = max(0, (s.bytes_recv - prev[1]) / dt / 125_000) if prev else 0
                 self._last_net[nic] = (s.bytes_sent, s.bytes_recv)
-                result.append({"name": nic[:12], "sent_mbps": round(sent_mbps,2), "recv_mbps": round(recv_mbps,2)})
+
+                # Werkelijke adaptersnelheid als balkmaximum (0 = onbekend → gebruik 1000)
+                nic_stat   = if_stats.get(nic)
+                speed_mbps = nic_stat.speed if (nic_stat and nic_stat.speed > 0) else 1000
+
+                result.append({
+                    "name":       nic[:12],
+                    "sent_mbps":  round(sent_mbps, 3),
+                    "recv_mbps":  round(recv_mbps, 3),
+                    "speed_mbps": speed_mbps,     # max capaciteit van de adapter
+                })
             self._last_net_time = now
             return result
         except Exception: return []
