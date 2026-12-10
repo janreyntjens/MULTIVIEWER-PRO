@@ -36,8 +36,16 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
   .spark-wrap.open{display:block;}
   canvas{width:100%;height:40px;background:#111;border-radius:3px;}
   #status{font-size:10px;color:#333;margin-top:8px;}
+  #ctrl{display:flex;gap:6px;margin-bottom:10px;}
+  .cbtn{background:#1a1a1a;border:1px solid #333;color:#888;border-radius:4px;
+        padding:3px 10px;font-size:10px;cursor:pointer;}
+  .cbtn:hover{border-color:#00d5ff;color:#fff;}
 </style>
 </head><body>
+  <div id="ctrl">
+    <button class="cbtn" onclick="expandAll()">Expand All</button>
+    <button class="cbtn" onclick="collapseAll()">Collapse All</button>
+  </div>
   <div id="dash">Loading...</div>
   <div id="status"></div>
 <script>
@@ -164,6 +172,32 @@ function updateDash(d){
     setBar('no'+i, n.sent_mbps/MAX_NET*100, fmt(n.sent_mbps)+'bps');
   });
   document.getElementById('status').textContent = new Date().toLocaleTimeString();
+}
+
+function expandAll(){
+  document.querySelectorAll('.spark-wrap').forEach(sw => {
+    if(!sw.classList.contains('open')){
+      sw.classList.add('open');
+      const canvas = sw.querySelector('canvas');
+      if(canvas){
+        const id = canvas.id.replace('canvas-','');
+        const bar = document.getElementById(id+'-bar');
+        let color = '#00d5ff';
+        if(bar){
+          const cls = bar.className;
+          if(cls.includes('gpu')) color = '#00ff88';
+          else if(cls.includes('ram')) color = '#ff9500';
+          else if(cls.includes('in-')) color = '#c880ff';
+          else if(cls.includes('out-')) color = '#ff3366';
+        }
+        drawSpark(canvas.id, id, color);
+      }
+    }
+  });
+}
+
+function collapseAll(){
+  document.querySelectorAll('.spark-wrap.open').forEach(sw => sw.classList.remove('open'));
 }
 
 async function refresh(){
